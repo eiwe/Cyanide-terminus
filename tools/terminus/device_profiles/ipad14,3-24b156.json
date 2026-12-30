@@ -1,0 +1,77 @@
+{
+ "addresses": {
+  "bulk_read_ack_control_base": "0xfffffe000b674118",
+  "bulk_read_ack_data_base": "0xfffffe000b7027f0",
+  "bulk_read_control_base": "0xfffffe000b6741e0",
+  "bulk_read_data_base": "0xfffffe000b7028ec",
+  "host_vm_info64_control_base": "0xfffffe000b6740f0",
+  "host_vm_info64_data_base": "0xfffffe000b702650",
+  "host_vm_info64_size": "0x1a0",
+  "image_size": "0x48a8000",
+  "scratch_base": "0xfffffe000b884b58",
+  "scratch_size": "0x3000",
+  "static_kernel_base": "0xfffffe000700c000",
+  "text_exec_base": "0xfffffe000aae8000",
+  "text_exec_probe_size": "0x100000",
+  "trace_ring_base": "0xfffffe000b86fb58",
+  "trace_ring_counter": "0xfffffe000b887b58"
+ },
+ "build": "24B156",
+ "chip": "M2",
+ "device": "iPad Pro 11-inch (4th generation)",
+ "evidence": {
+  "hwx_cpu_subtype": 5,
+  "notes": [
+   "Derived offline from the exact Apple kernelcache (kernelcache.release.iPad14,3_24B156, sha256 728da17ffbb76f6f5ce12bd12666b189bb00183da9baf2b2f17ef0864ff5f5da) with OffsetFinder2; no dynamic offsets database was used.",
+   "Legacy carrier geometry: readPostObjectLinkOffset 0x0, readSink 235/236, writeSink 91/92 (matches the README-documented 24B156 kext geometry). Subtype-5 legacy plan: kReadGeneric + two-map kZeroRedirect, exact caller procedure at plane 165.",
+   "read_sink/write_sink/postLink cross-check against the same-machine 24A437 row (ipad14,3-24a437.json): same template names (read_s5/write_max/write_exact6/zero_s5) and same write_max/write_exact6 SHAs; zero_s5 SHA differs per build as expected.",
+   "No RemoteCall offset table for M2 on 24B156 yet (offsets_24a94425.h has no H14/24B156 target); admitted kernel-R/W only, RemoteCall-gated consumers stay off, same shape as the iPhone17,2 / 24B156 precedent.",
+   "No static allproc resolved yet; rc_layout.m resolves process/task/thread/IPC layout from the live kernel.",
+   "Unverified on hardware. Offered only through Experimental mode (CyanideTerminusExperimental opt-in).",
+   "Static struct offsets are seeds; rc_layout.m resolves process, task, thread, and IPC layout from the live kernel.",
+   "If the loader reports error 59 (bad program image), the subtype-5 carriers likely need the compiler-clone transport with arch h14 / MLIR token h14g."
+  ],
+  "platform_task_policy": "0x0",
+  "tool": "OffsetFinder2 (offline kernelcache analysis)"
+ },
+ "firmware": {
+  "ipsw_url": "https://updates.cdn-apple.com/2026FallFCS/72d70d37-4e01-4da9-bacd-f29031117c27/iPad14,3,iPad14,4,iPad14,5,iPad14,6_27.2.1_24B156_Restore.ipsw",
+  "version": "27.2.1"
+ },
+ "hwx_cpu_subtype": 5,
+ "kernel_sha256": "728da17ffbb76f6f5ce12bd12666b189bb00183da9baf2b2f17ef0864ff5f5da",
+ "machine": "iPad14,3",
+ "runtime_validated": false,
+ "schema": 1,
+ "source": "Derived 2026-12-30 from exact iPad14,3 27.2.1 24B156 kernelcache (sha256 728da17ffbb76f6f5ce12bd12666b189bb00183da9baf2b2f17ef0864ff5f5da) via OffsetFinder2; candidate, not run on hardware",
+ "status": "candidate derived offline from the exact iPad14,3 24B156 kernelcache (OffsetFinder2); admitted only via Experimental mode; not run on hardware",
+ "templates": [
+  {
+   "name": "read_s5_template",
+   "sha256": "ef3ebb89ef0c1b8b6cbd6abbe72ec41566f9999e97697b9d76639006173b27c5",
+   "size": 65536
+  },
+  {
+   "name": "write_max_template",
+   "sha256": "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280",
+   "size": 81920
+  },
+  {
+   "name": "write_exact6_template",
+   "sha256": "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636",
+   "size": 81920
+  },
+  {
+   "name": "zero_s5_template",
+   "sha256": "6b0c943a9b5549ab0fc09b2e74ced549f70cb5cbee89050a6475ea4dada0c8fc",
+   "size": 65536
+  }
+ ],
+ "templates_validated": false,
+ "terminus_plan": {
+  "carrier": null,
+  "geometry_class": "legacy",
+  "plan_supported": true,
+  "unsupported_reasons": []
+ }
+}
