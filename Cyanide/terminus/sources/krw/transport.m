@@ -4,6 +4,7 @@
 #import <objc/message.h>
 #import <stdio.h>
 #import <unistd.h>
+#import <sys/time.h>
 
 static NSString *const KRWTransportErrorDomain = @"com.0xjohnny.krw.transport";
 static const NSUInteger KRWLoadRetryLimit = 5;
@@ -310,6 +311,7 @@ static BOOL KRWDirectLoadClonedModel(
     dispatch_queue_t _cleanupQueue;
     dispatch_queue_t _unloadQueue;
     BOOL _sessionHintSent;
+    BOOL _hintSweepDone;
     NSString *_lastHintPath;
     NSLock *_loadAdmissionLock;
     NSCondition *_unloadCondition;
@@ -908,10 +910,145 @@ static BOOL KRWDirectLoadClonedModel(
             (unsigned long long)hintHandle,
             stateIvar ? @"ok" : @"??", programIvar ? @"ok" : @"??"]);
     }
+    // beta43: the real-handle sweep. The 250 err=53 loads each CREATE a
+    // driver-side ANEProgramResource (the orphan/bomb family) -- only the
+    // load REPLY is store-rejected, so the user side never learned the
+    // handle. The hint's handle lookup is a cheap user->kext call and the
+    // miss path is clean (code 63 / underlying=2, no side effects), so the
+    // handle space is a driver counter: try 1..0x1000, planting each
+    // candidate on the model + program first (the client validates
+    // _programHandle != 0), and keep the first non-63. Wall-clock budget
+    // guard: the sweep must not eat the +29 s idle window by accident.
+    void (^plantCandidate)(uint64_t) = ^(uint64_t h) {
+        if (handleIvar) {
+            object_setIvar(model, handleIvar,
+                (__bridge id)(void *)(uintptr_t)h);
+        }
+        id prog = programIvar ? object_getIvar(model, programIvar) : nil;
+        if (prog) {
+            Ivar ph = class_getInstanceVariable(object_getClass(prog),
+                                                "_programHandle");
+            if (ph) {
+                object_setIvar(prog, ph,
+                    (__bridge id)(void *)(uintptr_t)h);
+            }
+        }
+    };
+    static const uint64_t kHintSweepMax = 0x1000;
+    static const double kHintSweepBudgetSeconds = 20.0;
+    CFAbsoluteTime sweepStart = CFAbsoluteTimeGetCurrent();
+    uint64_t foundHandle = 0;
+    NSUInteger sweepTries = 0;
+    BOOL sweepAborted = NO;
+    // Once per transport: the hint method also fires from the per-load
+    // hook, and a 4096-attempt sweep per load would be 160 sweeps.
+    if (!_hintSweepDone) {
+    _hintSweepDone = YES;
+    for (uint64_t cand = 1; cand <= kHintSweepMax; ++cand) {
+        if ((cand & 0x3F) == 0 &&
+            CFAbsoluteTimeGetCurrent() - sweepStart > kHintSweepBudgetSeconds) {
+            sweepAborted = YES;
+            break;
+        }
+        ++sweepTries;
+        plantCandidate(cand);
+        NSError *sweepError = nil;
+        @try {
+            ((void (*)(id, SEL, id, id, id, void *, void *))objc_msgSend)(
+                _client, sel, model, @"ANEHintClientSessionStart",
+                @{@"ANEClientProgramHandle": @(cand),
+                  @"ANEClientModelAssetPath": path ?: @""},
+                NULL, &sweepError);
+        } @catch (NSException *e) {
+            if (self.trace) {
+                self.trace([NSString stringWithFormat:@"KRW SWEEP handle=%#llx EX %@",
+                    (unsigned long long)cand, e]);
+            }
+            continue;
+        }
+        if (!sweepError || sweepError.code != 63) {
+            foundHandle = cand;
+            if (self.trace) {
+                self.trace([NSString stringWithFormat:@"KRW SWEEP hit handle=%#llx code=%ld reason=%@",
+                    (unsigned long long)cand, (long)(sweepError ? sweepError.code : 0),
+                    sweepError.localizedDescription ?: @"-"]);
+            }
+            break;
+        }
+    }
+    if (self.trace) {
+        self.trace([NSString stringWithFormat:@"KRW SWEEP done tries=%lu found=%@%@",
+            (unsigned long)sweepTries,
+            foundHandle
+                ? [NSString stringWithFormat:@"%#llx", (unsigned long long)foundHandle]
+                : @"none",
+            sweepAborted ? @" ABORTED(budget)" : @""]);
+    }
+    } // !_hintSweepDone
+    if (foundHandle) {
+        // Re-plant the winner and let the three normal attempts below run
+        // with the full option set (the hit above is the probe; the retry
+        // is the real session start).
+        hintHandle = foundHandle;
+        plantCandidate(foundHandle);
+    }
     NSDictionary *hintOptions = @{
         @"ANEClientProgramHandle": @(hintHandle),
         @"ANEClientModelAssetPath": path ?: @"",
     };
+    // beta43b: the load RECORDS. _connectionsUsedForLoadingModels is a
+    // dict(1) whose value is the per-connection load tracker -- if it keeps
+    // a program record per load, the driver handle is in there verbatim
+    // (the reply path that got store-rejected wrote it driver-side first).
+    // Dump it with the same scalar/object ivar discipline as the model
+    // recon: scalars through obj+offset, objects through object_getIvar,
+    // class names via %s only.
+    Ivar usedConnsIvar = class_getInstanceVariable(object_getClass(_client),
+                                                   "_connectionsUsedForLoadingModels");
+    if (usedConnsIvar) {
+        @try {
+            id used = object_getIvar(_client, usedConnsIvar);
+            if ([used isKindOfClass:NSDictionary.class]) {
+                for (id key in [(NSDictionary *)used allKeys]) {
+                    id val = [(NSDictionary *)used objectForKey:key];
+                    if (self.trace) {
+                        self.trace([NSString stringWithFormat:@"KRW USED key=<%s> value=<%s>",
+                            object_getClassName(key), object_getClassName(val)]);
+                    }
+                    Ivar *vIv = class_copyIvarList(object_getClass(val), NULL);
+                    if (vIv) {
+                        for (Ivar *iv = vIv; *iv; ++iv) {
+                            NSString *name = [NSString stringWithUTF8String:ivar_getName(*iv)];
+                            const char *te = ivar_getTypeEncoding(*iv);
+                            char teShow[48];
+                            strlcpy(teShow, te, sizeof teShow);
+                            NSString *value = @"?";
+                            if (te[0] != '@' && te[0] != '#') {
+                                ptrdiff_t off = ivar_getOffset(*iv);
+                                const char *base = (const char *)(__bridge void *)val;
+                                unsigned long long uv = 0;
+                                memcpy(&uv, base + off, 8);
+                                value = [NSString stringWithFormat:@"scalar(%s)@+%ld=0x%llx",
+                                    teShow, (long)off, uv];
+                            } else {
+                                @try {
+                                    id v = object_getIvar(val, *iv);
+                                    value = v == nil ? @"nil"
+                                        : [NSString stringWithFormat:@"<%s>", object_getClassName(v)];
+                                } @catch (__unused NSException *e) { value = @"<ex>"; }
+                            }
+                            if (self.trace) {
+                                self.trace([NSString stringWithFormat:@"KRW USED %@ %@:%@=%@",
+                                    [NSString stringWithUTF8String:class_getName(object_getClass(val))],
+                                    name, [NSString stringWithUTF8String:teShow], value]);
+                            }
+                        }
+                        free(vIv);
+                    }
+                }
+            }
+        } @catch (__unused NSException *e) { /* recon only */ }
+    }
     NSArray<NSArray *> *hints = @[
         @[@"ANEHintClientSessionStart", hintOptions],
         @[@"ANEHintClientSessionStart", @{}],
