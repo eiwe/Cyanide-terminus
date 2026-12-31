@@ -662,7 +662,7 @@ static BOOL KRWDirectLoadClonedModel(
                     // The _programHandle/_state values decide whether the
                     // hint's "invalid model" is a zero handle or a dead state.
                     ptrdiff_t off = ivar_getOffset(*iv);
-                    const char *base = (const char *)obj;
+                    const char *base = (const char *)(__bridge void *)obj;
                     char buf[96];
                     if (!strcmp(te, "c") || !strcmp(te, "B")) {
                         char ch; memcpy(&ch, base + off, 1);
