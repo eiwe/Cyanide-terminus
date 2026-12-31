@@ -1018,6 +1018,16 @@ static BOOL KRWDirectLoadClonedModel(
     result.programHandle = programHandle;
     result.numInputs = numInputs;
     result.numOutputs = numOutputs;
+    // Chain-log load trace (beta21b: no TICKET/HINT lines and PING "no
+    // model" -- every load seems to report programHandle 0; this says
+    // loaded/handle/error per load on the fsync-durable log).
+    if (self.trace) {
+        self.trace([NSString stringWithFormat:
+            @"KRW LOAD seq=%lu op=%s loaded=%d handle=%llu err=%ld ex=%d",
+            (unsigned long)sequence, operationName.UTF8String ?: "?",
+            result.loaded, (unsigned long long)programHandle,
+            (long)loadError.code, result.exceptionRaised]);
+    }
     if (_traceCarrierLifetime) {
         fprintf(stderr,
             "KRW TRACE clone seq=%lu op=%s loaded=%d handle=%llu error=%ld\n",
@@ -1181,6 +1191,15 @@ static BOOL KRWDirectLoadClonedModel(
                             model, _outputsSelector);
                 }
             }
+            if (self.trace) {
+                NSString *opName = KRWModelOperationName(operation);
+                self.trace([NSString stringWithFormat:
+                    @"KRW LOAD seq=%lu op=%s loaded=%d handle=%llu err=%ld ex=%d",
+                    (unsigned long)_sequence, opName.UTF8String ?: "?",
+                    result.loaded,
+                    (unsigned long long)result.programHandle,
+                    (long)result.loadError.code, result.exceptionRaised]);
+            }
             if (_traceCarrierLifetime) {
                 fprintf(stderr,
                     "KRW TRACE direct seq=%lu op=%s loaded=%d handle=%llu error=%ld\n",
@@ -1191,6 +1210,9 @@ static BOOL KRWDirectLoadClonedModel(
             }
             NSArray *loadObjects = @[url, model, options, data];
             if (result.programHandle != 0) {
+                // The direct path never set _lastPingedModel (clone only) --
+                // beta21b's ping logged "no model" forever.
+                _lastPingedModel = model;
                 [self sessionHintStartForModel:model
                                          handle:result.programHandle
                                       assetPath:url.path];

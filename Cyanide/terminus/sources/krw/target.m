@@ -253,6 +253,7 @@ BOOL KRWTargetConfigure(const KRWKernelLayout *layout,
         case 5:
             configured.transientZeroWrite = redirectGeometry;
             configured.zeroMapCount = 2;
+            configured.traceCarrierLifetime = YES;
             zero = &kZeroRedirect;
             break;
         case 6:
