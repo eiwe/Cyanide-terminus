@@ -667,6 +667,14 @@ static BOOL KRWDirectLoadClonedModel(
                 }
                 [lines addObject:[NSString stringWithFormat:@"%@:%@=%@",
                     name, type, value]];
+                // Stream per-ivar: beta26 died right here (the whole dump
+                // was one emit -- the log couldn't say which ivar killed
+                // it). Each line fsyncs, so the last IVAR line before the
+                // silence is the culprit.
+                if (self.trace) {
+                    self.trace([NSString stringWithFormat:@"KRW ANE IVAR %@ %@:%@=%@",
+                        label, name, type, value]);
+                }
             }
             free(ivars);
         }
