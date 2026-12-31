@@ -622,43 +622,55 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
 
 // Keeps the ANE carrier awake for the lifetime of the session: a ping every
 // 15 s on the exact path into the reversible scratch cell (synchronous store,
-// transport-locked, serialized against reads). A dedicated user-initiated
-// thread (panic #8's run saw zero ping lines from the utility-queue variant
-// under 4.6 GB of memory pressure); start/pinging/exit lines make the next
-// run's log say exactly which case it is: never started, flag cleared, the
-// write blocked on the transport, or the emit lost. The loop also exits on
-// its own when the session drops (_bulk.active).
+// transport-locked, serialized against reads). Panics #8/#9 killed both
+// spawned-thread variants before a single ping: the chain file's 50 ms
+// F_FULLFSYNC proves nothing was emitted between thread start and the panic,
+// so under 4.6 GB of held memory + 800 parked stacks the NSThread spawn hung
+// the caller and the utility-queue block never ran. A dispatch-source timer
+// on the main queue spawns nothing: it rides the run loop and fires during
+// idle gaps, which is exactly when the flush would otherwise land. The ping
+// runs on main; a busy main (socket setup) just delays it, never deadlocks
+// (the run loop cannot re-enter while main is in code).
 - (void)startKeepAlivePing {
     if (_bulk.keepAliveRunning) return;
     _bulk.keepAliveRunning = YES;
-    [self emit:@"KBULK KEEPALIVE thread start"];
-    NSThread *thread = [[NSThread alloc] initWithBlock:^{
-        while (self->_bulk.keepAliveRunning && self->_bulk.active) {
-            usleep((useconds_t)(kKeepAlivePingIntervalSeconds * 1000000));
-            if (!self->_bulk.keepAliveRunning || !self->_bulk.active) break;
-            [self emit:@"KBULK KEEPALIVE pinging"];
-            NSError *pingError = nil;
-            if (![self write64ExactAtAddress:self->_target.scratchBase +
-                    KRWReversibleScratchOffset
-                                       value:0
-                                       error:&pingError]) {
-                [self emit:[NSString stringWithFormat:
-                    @"KBULK KEEPALIVE ping failed: %@",
-                    pingError.localizedDescription ?: @"unknown"]];
-                break;
-            }
-            [self emit:@"KBULK KEEPALIVE ping"];
+    dispatch_source_t source = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    _bulk.keepAliveSource = source;
+    const uint64_t interval =
+        (uint64_t)(kKeepAlivePingIntervalSeconds * NSEC_PER_SEC);
+    dispatch_source_set_timer(source,
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval), interval,
+        100 * NSEC_PER_MSEC);
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(source, ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self->_bulk.keepAliveRunning || !self->_bulk.active) {
+            return;
         }
-        self->_bulk.keepAliveRunning = NO;
-        [self emit:@"KBULK KEEPALIVE thread exit"];
-    }];
-    thread.name = @"krw.keepalive";
-    thread.qualityOfService = NSQualityOfServiceUserInitiated;
-    [thread start];
+        [self emit:@"KBULK KEEPALIVE pinging"];
+        NSError *pingError = nil;
+        if (![self write64ExactAtAddress:self->_target.scratchBase +
+                KRWReversibleScratchOffset
+                                   value:0
+                                   error:&pingError]) {
+            [self emit:[NSString stringWithFormat:
+                @"KBULK KEEPALIVE ping failed: %@",
+                pingError.localizedDescription ?: @"unknown"]];
+            return;
+        }
+        [self emit:@"KBULK KEEPALIVE ping"];
+    });
+    dispatch_resume(source);
+    [self emit:@"KBULK KEEPALIVE timer armed"];
 }
 
 - (void)stopKeepAlivePing {
     _bulk.keepAliveRunning = NO;
+    if (_bulk.keepAliveSource) {
+        dispatch_source_cancel(_bulk.keepAliveSource);
+        _bulk.keepAliveSource = NULL;
+    }
 }
 
 - (BOOL)waitForBulkReadDataPointer:(uint64_t)value
