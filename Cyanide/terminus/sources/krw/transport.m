@@ -759,19 +759,23 @@ static BOOL KRWDirectLoadClonedModel(
         chain,
         publicClient ? @"yes" : @"absent",
         publicClient && [publicClient instancesRespondToSelector:processSel] ? @"yes" : @"no"]];
-    // class_copyClassList isn't declared in the imported objc headers on
-    // this SDK (beta38 build error); declare it here.
-    extern Class *class_copyClassList(unsigned int *outCount);
+    // class_copyClassList is macOS-only (beta38 linker: undefined symbol
+    // on iOS libobjc); objc_copyClassNamesForImage is the iOS way, and we
+    // know the framework path from the dlopen.
     unsigned int clsCount = 0;
-    Class *allClasses = class_copyClassList(&clsCount);
+    const char **classNames = objc_copyClassNamesForImage(
+        "/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine",
+        &clsCount);
     NSMutableArray<NSString *> *carriers = [NSMutableArray array];
     for (unsigned int i = 0; i < clsCount; ++i) {
-        if ([allClasses[i] instancesRespondToSelector:processSel]) {
-            [carriers addObject:[NSString stringWithUTF8String:
-                class_getName(allClasses[i])]];
+        NSString *name = [NSString stringWithUTF8String:classNames[i]];
+        Class cls = NSClassFromString(name);
+        if (cls && [cls instancesRespondToSelector:processSel]) {
+            [carriers addObject:name];
         }
+        free((void *)classNames[i]);
     }
-    free(allClasses);
+    free(classNames);
     [parts addObject:[NSString stringWithFormat:@"processSessionHint carriers(%lu): %@",
         (unsigned long)carriers.count,
         [carriers componentsJoinedByString:@","]]];
