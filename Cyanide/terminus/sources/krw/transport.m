@@ -829,7 +829,7 @@ static BOOL KRWDirectLoadClonedModel(
                 NSString *detail = hintError
                     ? [NSString stringWithFormat:@"domain=%@ code=%ld reason=%@ userInfo=%@ localized=%@",
                         hintError.domain, (long)hintError.code,
-                        hintError.failureReason ?: @"-",
+                        hintError.userInfo[NSLocalizedFailureReasonErrorKey] ?: @"-",
                         hintError.userInfo ?: @"-",
                         hintError.localizedDescription]
                     : @"nil";
