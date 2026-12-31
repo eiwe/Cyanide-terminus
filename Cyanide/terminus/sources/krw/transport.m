@@ -940,6 +940,62 @@ static BOOL KRWDirectLoadClonedModel(
     uint64_t foundHandle = 0;
     NSUInteger sweepTries = 0;
     BOOL sweepAborted = NO;
+    // beta46: the USER-SIDE oracle. The kext table lookup needs a kernel
+    // walk; the framework does not. KRWHydrateClonedModel already calls
+    // [_ANEDeviceController controllerWithProgramHandle:] -- a factory
+    // keyed by handle. Sweep 0..0x10000 and check OBJECT IDENTITY across
+    // two calls: a cached controller => the handle is real (the program
+    // loaded driver-side); a fresh alloc every time => the factory always
+    // allocates (one log line says so, the hint sweep below still runs).
+    // The handle passed in a register (the hydrate path does exactly
+    // objc_msgSend(cls, sel, uint64)).
+    Class ctrlClass = NSClassFromString(@"_ANEDeviceController");
+    SEL ctrlSel = NSSelectorFromString(@"controllerWithProgramHandle:");
+    if (ctrlClass && ctrlSel) {
+        id (*ctrlFactory)(id, SEL, uint64_t) =
+            (id (*)(id, SEL, uint64_t))objc_msgSend;
+        NSUInteger nonNilLogged = 0;
+        for (uint64_t cand = 0; cand <= 0x10000; ++cand) {
+            if ((cand & 0x3FF) == 0 &&
+                CFAbsoluteTimeGetCurrent() - sweepStart > kHintSweepBudgetSeconds) {
+                if (self.trace) {
+                    self.trace(@"KRW CTRL sweep ABORTED(budget)");
+                }
+                break;
+            }
+            id c1 = ctrlFactory(ctrlClass, ctrlSel, cand);
+            if (!c1) continue;
+            id c2 = ctrlFactory(ctrlClass, ctrlSel, cand);
+            BOOL cached = (c2 == c1);
+            if (nonNilLogged < 8 && self.trace) {
+                self.trace([NSString stringWithFormat:
+                    @"KRW CTRL cand=%#llx class=%s cached=%@ same2=%@",
+                    (unsigned long long)cand,
+                    object_getClassName(c1),
+                    cached ? @"YES" : @"no",
+                    c2 == c1 ? @"yes" : @"no"]);
+            }
+            ++nonNilLogged;
+            if (cached) {
+                foundHandle = cand;
+                if (self.trace) {
+                    self.trace([NSString stringWithFormat:
+                        @"KRW CTRL HIT handle=%#llx class=%s",
+                        (unsigned long long)cand, object_getClassName(c1)]);
+                }
+                break;
+            }
+        }
+        if (self.trace) {
+            self.trace([NSString stringWithFormat:@"KRW CTRL sweep done nonNil=%lu found=%@",
+                (unsigned long)nonNilLogged,
+                foundHandle
+                    ? [NSString stringWithFormat:@"%#llx", (unsigned long long)foundHandle]
+                    : @"none"]);
+        }
+    } else if (self.trace) {
+        self.trace(@"KRW CTRL no factory class/selector");
+    }
     // Once per transport, and only with the trace live: the hint method
     // also fires from the per-load hook, and panic #12 proved the
     // carrier-prep firing runs the sweep SILENTLY (begin sets the trace
