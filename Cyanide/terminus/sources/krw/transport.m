@@ -646,9 +646,20 @@ static BOOL KRWDirectLoadClonedModel(
         if (ivars) {
             for (Ivar *iv = ivars; *iv; ++iv) {
                 NSString *name = [NSString stringWithUTF8String:ivar_getName(*iv)];
-                NSString *type = [NSString stringWithUTF8String:ivar_getTypeEncoding(*iv)];
+                const char *te = ivar_getTypeEncoding(*iv);
+                NSString *type = [NSString stringWithUTF8String:te];
                 NSString *value = @"?";
-                if (obj) {
+                // object_getIvar on a SCALAR ivar reinterprets the raw bits
+                // as id -> isKindOfClass: -> objc_msgSend on garbage ->
+                // EXC_ARM_PAC_FAIL (Cyanide-2026-12-31-134829: fault on the
+                // user-initiated queue, libobjc+Foundation description
+                // chain). Only object ivars (@ / #) get object_getIvar;
+                // scalars get type+offset, no value read.
+                BOOL isObject = te[0] == '@' || te[0] == '#';
+                if (obj && !isObject) {
+                    value = [NSString stringWithFormat:@"scalar(%s)@+%ld", te,
+                        (long)ivar_getOffset(*iv)];
+                } else if (obj) {
                     @try {
                         id v = object_getIvar(obj, *iv);
                         if (v == nil) {
