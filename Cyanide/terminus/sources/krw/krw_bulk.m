@@ -81,11 +81,17 @@ typedef struct {
 // windows ~ 17 s per snapshot: S2 + REPAIR + S2B fit inside the fuse, and
 // if the bomb's teardown walks the window, a repaired window may not
 // detonate at all -- that is the experiment.
+// beta54: trimmed to the 12 critical windows. Beta53's 30-probe snapshot
+// took 56 s (1.87 s/probe -- retarget + confirm + gap-restore per probe),
+// so S2(56) + REPAIR(9) died at the fuse again (S2-start +65 s). 12 probes
+// ~ 22 s per snapshot: S2(22) + REPAIR(9) + S2B(22) = ~53 s, ~20 s inside
+// the fuse. The set keeps every verdict-bearing offset: the bomb's far
+// 0x60, the bind range 0xd0/0xe0, the per-run repinned pointers 0x160/0x240
+// /0x4a0/0x650, the slots 0x1e0, the counter 0x220, panic #11's kfree node
+// 0x250, and 0x3d0/0x660 (list head + counter neighbours).
 static const uint16_t kSmearProbeWindows[] = {
-    0x060, 0x0d0, 0x0e0, 0x120, 0x140, 0x160, 0x180, 0x1e0,
-    0x220, 0x240, 0x250, 0x3d0, 0x3e0, 0x430, 0x440, 0x490,
-    0x4a0, 0x4b0, 0x4c0, 0x4f0, 0x5b0, 0x5c0, 0x620, 0x630,
-    0x650, 0x660, 0x670, 0x680, 0x690, 0x6a0,
+    0x060, 0x0d0, 0x0e0, 0x160, 0x1e0, 0x220,
+    0x240, 0x250, 0x3d0, 0x4a0, 0x650, 0x660,
 };
 
 static const KRWSmearBaselineEntry kSmearBaseline[] = {
