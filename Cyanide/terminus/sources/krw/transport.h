@@ -63,6 +63,9 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 // Re-send the session hint with the trace block live (the carrier-prep
 // hint fired silently before begin ran).
 - (void)rehintSession;
+// _ANEClient/_ANEModel ivar dump (the program handles live in the client
+// object -- ObjC-level recon for the hint).
+- (NSString *)aneModelReconDump;
 
 @property(nonatomic, copy, nullable) void (^unloadTrace)(
     NSUInteger sequence, NSString *operationName, BOOL suppressed,

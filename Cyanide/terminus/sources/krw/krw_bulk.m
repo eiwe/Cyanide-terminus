@@ -507,6 +507,8 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     _transport.suppressUnloads = NO;
     [self emit:[NSString stringWithFormat:@"KRW ANE API %@",
         [_transport aneClientApiDump]]];
+    [self emit:[NSString stringWithFormat:@"KRW ANE IVARS %@",
+        [_transport aneModelReconDump]]];
     __weak typeof(self) weakSelf = self;
     _transport.unloadTrace = ^(NSUInteger seq, NSString *op, BOOL suppressed,
                                uint64_t handleAfter, NSString *failure) {

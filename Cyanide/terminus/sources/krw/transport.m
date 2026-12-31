@@ -620,11 +620,60 @@ static BOOL KRWDirectLoadClonedModel(
     // block: the first hint fired silently (beta23's log had zero HINT
     // lines) and _sessionHintSent stayed YES. Re-send with the trace live
     // so the log shows the candidate + error -- and the re-send is itself
-    // a second chance if the silent one failed.
+    // a second chance if the silent one failed. beta25b: the carrier-prep
+    // model answers "invalid model" (its program was post-store rejected,
+    // handle 0) -- reset the flag afterwards so the NEXT load's hook fires
+    // with a fresh model.
     if (!_lastPingedModel) return;
     _sessionHintSent = NO;
     [self sessionHintStartForModel:_lastPingedModel handle:0
-                         assetPath:_lastHintPath ?: @""];}
+                         assetPath:_lastHintPath ?: @""];
+    _sessionHintSent = NO;
+}
+
+- (NSString *)aneModelReconDump {
+    // The client/model ivar surface: the program handles live somewhere in
+    // the _ANEClient object (it tracks the loaded programs -- the driver
+    // tears them down on idle). Dump the ivars + their object descriptions
+    // at the ObjC level: no kernel walk needed to find the handle.
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *label in @[@"_ANEClient", @"_ANEModel"]) {
+        Class cls = NSClassFromString(label);
+        if (!cls) { [parts addObject:[NSString stringWithFormat:@"%@ <absent>", label]]; continue; }
+        Ivar *ivars = class_copyIvarList(cls, NULL);
+        id obj = [label isEqualToString:@"_ANEClient"] ? (id)_client : _lastPingedModel;
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        if (ivars) {
+            for (Ivar *iv = ivars; *iv; ++iv) {
+                NSString *name = [NSString stringWithUTF8String:ivar_getName(*iv)];
+                NSString *type = [NSString stringWithUTF8String:ivar_getTypeEncoding(*iv)];
+                NSString *value = @"?";
+                if (obj) {
+                    @try {
+                        id v = object_getIvar(obj, *iv);
+                        if (v == nil) {
+                            value = @"nil";
+                        } else if ([v isKindOfClass:NSString.class]) {
+                            value = [NSString stringWithFormat:@"%@",
+                                [v description]];
+                        } else if ([v isKindOfClass:NSNumber.class]) {
+                            value = [NSString stringWithFormat:@"%@ (0x%llx)",
+                                v, (unsigned long long)[(NSNumber *)v unsignedLongLongValue]];
+                        } else {
+                            NSString *d = [v description];
+                            value = d.length > 120 ? [d substringToIndex:120] : d;
+                        }
+                    } @catch (__unused NSException *e) { value = @"<ex>"; }
+                }
+                [lines addObject:[NSString stringWithFormat:@"%@:%@=%@",
+                    name, type, value]];
+            }
+            free(ivars);
+        }
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", label,
+            [lines componentsJoinedByString:@" | "]]];
+    }
+    return [parts componentsJoinedByString:@" || "];
 
 - (void)keepAlivePing {
     id model = _lastPingedModel;
