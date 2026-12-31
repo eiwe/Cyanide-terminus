@@ -491,6 +491,8 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     // Unload trace + suppression reset: every unload decision lands in the
     // chain log; the first repair flips suppressUnloads on (panic #11).
     _transport.suppressUnloads = NO;
+    [self emit:[NSString stringWithFormat:@"KRW ANE API %@",
+        [_transport aneClientApiDump]]];
     __weak typeof(self) weakSelf = self;
     _transport.unloadTrace = ^(NSUInteger seq, NSString *op, BOOL suppressed,
                                uint64_t handleAfter, NSString *failure) {

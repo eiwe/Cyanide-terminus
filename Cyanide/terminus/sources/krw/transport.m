@@ -2,6 +2,7 @@
 
 #import <dlfcn.h>
 #import <objc/message.h>
+#import <objc/method.h>
 #import <stdio.h>
 #import <unistd.h>
 
@@ -308,6 +309,7 @@ static BOOL KRWDirectLoadClonedModel(
     NSMutableArray *_heldObjects;
     id _lastPingedModel;
     dispatch_queue_t _cleanupQueue;
+    dispatch_queue_t _unloadQueue;
     NSLock *_loadAdmissionLock;
     NSCondition *_unloadCondition;
     NSUInteger _pendingUnloads;
@@ -443,6 +445,16 @@ static BOOL KRWDirectLoadClonedModel(
             "com.0xjohnny.krw.ane-cleanup", DISPATCH_QUEUE_SERIAL);
         _loadAdmissionLock = [NSLock new];
         _loadAdmissionLock.name = @"com.0xjohnny.krw.ane-load-admission";
+        // Dedicated pre-warmed unload queue: the cleanup queue's worker and
+        // the main queue both starve while socket setup holds main (the
+        // setup reads drain pending unloads -- main-queue tickets can only
+        // run on a main thread that is itself waiting in the drain; the
+        // 30 s KRWLoadAdmissionTimeout expiry is the +30 s bomb window of
+        // panics #11-#14). The queue's worker is spawned here, before the
+        // pressure hits, and stays alive for the session.
+        _unloadQueue = dispatch_queue_create("krw.unloads",
+                                             DISPATCH_QUEUE_SERIAL);
+        dispatch_async(_unloadQueue, ^{});  // pre-warm the worker
         _unloadCondition = [NSCondition new];
         _unloadCondition.name = @"com.0xjohnny.krw.ane-unloads";
         _pendingUnloads = 0;
@@ -559,14 +571,42 @@ static BOOL KRWDirectLoadClonedModel(
     // Unobserved callers keep the conservative, device-bounded fallback.
     // A caller that has synchronously observed its exact mapped store may ask
     // for immediate teardown through acknowledgeObservedLoadResult:error:.
-    // Main queue, not _cleanupQueue: the cleanup queue's worker spawn is one
-    // of the things 4.6 GB held + 800 parked stacks starves (panic #8 family)
-    // -- tickets never fired and the unload trace stayed empty.
+    // Dedicated pre-warmed queue (see init): the tickets must run while
+    // socket setup holds main, or the setup reads' unload drain stalls for
+    // the full 30 s admission timeout (panics #11-#14).
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, KRWUnloadDelayNS),
-                   dispatch_get_main_queue(), ^{
+                   _unloadQueue, ^{
         [self performUnloadTicket:ticket];
     });
     return ticket;
+}
+
+- (NSString *)aneClientApiDump {
+    // The app-side ANE API surface (private classes): dumped into the chain
+    // log at session start so the next run reveals the session-hint API
+    // (kANEHintClientSessionStart & co. -- the driver tracks client
+    // sessions, and the idle teardown may be session-based).
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSString *label in @[@"_ANEClient", @"_ANEModel"]) {
+        Class cls = NSClassFromString(label);
+        if (!cls) { [parts addObject:[NSString stringWithFormat:@"%@: <absent>", label]]; continue; }
+        for (NSString *scope in @[@"inst", @"cls"]) {
+            Method *methods = class_copyMethodList(
+                [scope isEqualToString:@"cls"] ? object_getClass(cls) : cls,
+                NULL);
+            NSMutableArray<NSString *> *names = [NSMutableArray array];
+            if (methods) {
+                for (Method *m = methods; *m; ++m) {
+                    [names addObject:NSStringFromSelector(method_getName(*m))];
+                }
+                free(methods);
+            }
+            [names sortUsingSelector:@selector(compare:)];
+            [parts addObject:[NSString stringWithFormat:@"%@ %@: %@",
+                label, scope, [names componentsJoinedByString:@","]]];
+        }
+    }
+    return [parts componentsJoinedByString:@" | "];
 }
 
 - (void)keepAlivePing {
@@ -595,7 +635,7 @@ static BOOL KRWDirectLoadClonedModel(
             @"loaded ANE result has no unload ticket");
         return NO;
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_async(_unloadQueue, ^{
         [self performUnloadTicket:ticket];
     });
     return YES;

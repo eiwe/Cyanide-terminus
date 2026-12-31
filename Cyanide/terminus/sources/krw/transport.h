@@ -40,6 +40,9 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 // lock, aned idled ~30 s, the driver tore the client's programs down and
 // kfree'd the smeared resource field).
 - (void)keepAlivePing;
+// _ANEClient/_ANEModel method dump for the chain log (session-hint API
+// reconnaissance).
+- (NSString *)aneClientApiDump;
 
 // Panic #11: a late carrier store smears a loaded program's driver-side
 // resource field; every teardown then kfree's the smeared field (kfree of a
