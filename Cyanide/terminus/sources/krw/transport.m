@@ -1006,6 +1006,14 @@ static BOOL KRWDirectLoadClonedModel(
         @"ANEClientProgramHandle": @(hintHandle),
         @"ANEClientModelAssetPath": path ?: @"",
     };
+    if (self.trace) {
+    // beta45: the USED dump moved inside the trace-live gate (beta43/44
+    // ran it on EVERY hint call -- ~160 walks of a dict the loads mutate
+    // during carrier prep; the settle line then never appeared and the
+    // +77 s bomb fired mid-settle). Once, at rehint, with the trace live.
+    static BOOL usedDumped = NO;
+    if (!usedDumped) {
+    usedDumped = YES;
     // beta43b: the load RECORDS. _connectionsUsedForLoadingModels is a
     // dict(1) whose value is the per-connection load tracker -- if it keeps
     // a program record per load, the driver handle is in there verbatim
@@ -1059,6 +1067,8 @@ static BOOL KRWDirectLoadClonedModel(
             }
         } @catch (__unused NSException *e) { /* recon only */ }
     }
+    } // usedDumped
+    } // trace
     NSArray<NSArray *> *hints = @[
         @[@"ANEHintClientSessionStart", hintOptions],
         @[@"ANEHintClientSessionStart", @{}],
