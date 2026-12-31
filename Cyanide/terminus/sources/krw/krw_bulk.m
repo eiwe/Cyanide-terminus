@@ -555,6 +555,19 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         .write = KRWSessionWrite,
     };
 
+    // beta51 instrument B: the smear-window snapshot runs HERE -- right
+    // after the primitives switch, before the keepalive/ANE-API/IVARS/
+    // rehint block. Three Cyanide app crash reports (15:39, 15:48 local
+    // = beta45/46 era; 16:49 = beta50) all fault in aneModelReconDump
+    // (objc_retain SIGSEGV / SIGBUS in stringWithFormat / malloc
+    // POINTER_BEING_FREED_WAS_NOT_ALLOCATED): the recon dump walks the
+    // _connections dicts under ~180 orphaned rejected-load programs and
+    // the heap there is corrupt -- it is the app's death spot. beta47-50
+    // scheduled S2 after it, so every run lost the snapshot to this
+    // crash. Moved before, S2's diff lands in the fsync-durable log
+    // before the dump can kill the session.
+    [self smearSnapshotAgainstBaselineWithTag:@"S2"];
+
     // Keep-alive queue created + pre-warmed HERE, before carrier prep and
     // the first ANE load: panic #16 showed the keep-alive source (armed in
     // startKeepAlivePing after the freeze load) never fired -- its worker
@@ -605,11 +618,6 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     // loads (seq 1-159) fired the first hint silently (beta23: zero HINT
     // lines despite the hook being in the load path).
     [_transport rehintSession];
-    // beta50 instrument B: the post-rehint snapshot against the embedded
-    // beta49 S1 baseline (the S1 read is retired -- its data lives in the
-    // table above). Any DIFF line is a driver-side write between the
-    // baseline capture and now.
-    [self smearSnapshotAgainstBaselineWithTag:@"S2"];
     // 1 s watchdog: the late store can land between reads; the gap restore
     // keeps the gap safe, the watchdog catches damage within one poll.
     [self startWatchdog];
