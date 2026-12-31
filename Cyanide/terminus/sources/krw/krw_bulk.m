@@ -622,17 +622,21 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
 
 // Keeps the ANE carrier awake for the lifetime of the session: a ping every
 // 15 s on the exact path into the reversible scratch cell (synchronous store,
-// transport-locked, serialized against reads). The block owns self; the loop
-// also exits on its own when the session drops (_bulk.active), so a missed
-// stop cannot leak the thread. The first ping lands one interval after start;
-// subsequent pings keep the idle timer from ever reaching ~38 s.
+// transport-locked, serialized against reads). A dedicated user-initiated
+// thread (panic #8's run saw zero ping lines from the utility-queue variant
+// under 4.6 GB of memory pressure); start/pinging/exit lines make the next
+// run's log say exactly which case it is: never started, flag cleared, the
+// write blocked on the transport, or the emit lost. The loop also exits on
+// its own when the session drops (_bulk.active).
 - (void)startKeepAlivePing {
     if (_bulk.keepAliveRunning) return;
     _bulk.keepAliveRunning = YES;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    [self emit:@"KBULK KEEPALIVE thread start"];
+    NSThread *thread = [[NSThread alloc] initWithBlock:^{
         while (self->_bulk.keepAliveRunning && self->_bulk.active) {
             usleep((useconds_t)(kKeepAlivePingIntervalSeconds * 1000000));
             if (!self->_bulk.keepAliveRunning || !self->_bulk.active) break;
+            [self emit:@"KBULK KEEPALIVE pinging"];
             NSError *pingError = nil;
             if (![self write64ExactAtAddress:self->_target.scratchBase +
                     KRWReversibleScratchOffset
@@ -646,7 +650,11 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
             [self emit:@"KBULK KEEPALIVE ping"];
         }
         self->_bulk.keepAliveRunning = NO;
-    });
+        [self emit:@"KBULK KEEPALIVE thread exit"];
+    }];
+    thread.name = @"krw.keepalive";
+    thread.qualityOfService = NSQualityOfServiceUserInitiated;
+    [thread start];
 }
 
 - (void)stopKeepAlivePing {
