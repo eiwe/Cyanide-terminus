@@ -453,6 +453,24 @@ static BOOL KRWDirectLoadClonedModel(
         ticket.claimed = YES;
     }
 
+    // Suppression: a late carrier store may have smeared this program's
+    // driver-side resource field, and every teardown kfree's the smeared
+    // field (panic #11). Leak the program instead of unloading: the ticket's
+    // objects stay held, the pending counter still decrements so the
+    // high-water logic never stalls.
+    if (self.suppressUnloads) {
+        NSCondition *cond = _unloadCondition;
+        [cond lock];
+        if (_pendingUnloads != 0) --_pendingUnloads;
+        [cond broadcast];
+        [cond unlock];
+        if (self.unloadTrace) {
+            self.unloadTrace(ticket.sequence,
+                KRWModelOperationName(ticket.operation), YES, 0, nil);
+        }
+        return;
+    }
+
     NSCondition *condition = _unloadCondition;
     @autoreleasepool {
         NSError *unloadError = nil;
@@ -504,6 +522,11 @@ static BOOL KRWDirectLoadClonedModel(
             if (_pendingUnloads != 0) --_pendingUnloads;
             [condition broadcast];
             [condition unlock];
+            if (self.unloadTrace) {
+                self.unloadTrace(ticket.sequence,
+                    KRWModelOperationName(ticket.operation), NO, handleAfter,
+                    failure);
+            }
         }
     }
 }

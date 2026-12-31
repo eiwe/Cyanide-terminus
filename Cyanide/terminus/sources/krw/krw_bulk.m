@@ -39,7 +39,7 @@ static const NSTimeInterval kKeepAlivePingIntervalSeconds = 15.0;
 // damage must be caught within one poll cycle. A dispatch source on a global
 // user-initiated queue (sources spawn nothing -- unlike the utility-queue
 // block panic #8 proved never gets scheduled under memory pressure).
-static const NSTimeInterval kWatchdogIntervalSeconds = 2.0;
+static const NSTimeInterval kWatchdogIntervalSeconds = 1.0;
 static const uint64_t kBulkSessionLimitMilliseconds =
     30ULL * 60ULL * 1000ULL;
 #if !KRW_SETUP_ONLY
@@ -485,7 +485,21 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     // idle gap: the held final mapped store flushes ~38 s after the last
     // carrier load (panic #7: socket-inspect +39 s).
     [self startKeepAlivePing];
-    // 2 s watchdog: the late store can land between reads; the gap restore
+    // Unload trace + suppression reset: every unload decision lands in the
+    // chain log; the first repair flips suppressUnloads on (panic #11).
+    _transport.suppressUnloads = NO;
+    __weak typeof(self) weakSelf = self;
+    _transport.unloadTrace = ^(NSUInteger seq, NSString *op, BOOL suppressed,
+                               uint64_t handleAfter, NSString *failure) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self emit:[NSString stringWithFormat:
+            @"KBULK UNLOAD seq=%lu op=%@ %@ handle_after=%@%@",
+            (unsigned long)seq, op, suppressed ? @"SUPPRESSED" : @"done",
+            KRWHex64(handleAfter),
+            failure.length
+                ? [NSString stringWithFormat:@" failure=%@", failure] : @"]"]];
+    };
+    // 1 s watchdog: the late store can land between reads; the gap restore
     // keeps the gap safe, the watchdog catches damage within one poll.
     [self startWatchdog];
     return YES;
@@ -592,6 +606,11 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
 - (BOOL)repairBulkReadPointer:(uint64_t)expectedPointer
                         count:(uint32_t)expectedCount
                         error:(NSError **)error {
+    // First observed repair: a late carrier store smeared the entry, and the
+    // same store engine may have smeared a loaded program's driver-side
+    // resource field. Every teardown kfree's the smeared field (panic #11),
+    // so suppress unloads from here on and leak the programs instead.
+    _transport.suppressUnloads = YES;
     BOOL ok = [self write64ExactAtAddress:_bulk.control + 0x18
                                     value:expectedPointer
                                     error:error];

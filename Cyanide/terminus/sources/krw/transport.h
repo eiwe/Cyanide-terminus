@@ -35,6 +35,17 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 - (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout
                                  error:(NSError **)error;
 
+// Panic #11: a late carrier store smears a loaded program's driver-side
+// resource field; every teardown then kfree's the smeared field (kfree of a
+// static __DATA pointer on aned). Once the first app-side repair is
+// observed, the bulk layer sets suppressUnloads and the transport leaks
+// programs instead of unloading them. unloadTrace reports every unload
+// decision to the chain log.
+@property(nonatomic, assign) volatile BOOL suppressUnloads;
+@property(nonatomic, copy, nullable) void (^unloadTrace)(
+    NSUInteger sequence, NSString *operationName, BOOL suppressed,
+    uint64_t handleAfter, NSString *failure);
+
 @end
 
 NS_ASSUME_NONNULL_END
