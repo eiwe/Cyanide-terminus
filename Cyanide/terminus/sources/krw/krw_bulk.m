@@ -20,7 +20,13 @@ static const NSUInteger kBulkPointerStabilityReads = 3;
 static const useconds_t kBulkPointerStabilityDelayUS = 20 * 1000;
 static const NSUInteger kBulkPointerVerifyRounds = 3;
 static const NSTimeInterval kBulkPointerSettleBudgetSeconds = 1.0;
-static const NSTimeInterval kFreezeSettleBudgetSeconds = 3.0;
+// Panic #4/#5/#6 all land 34-38 s after the freeze with an identical
+// signature: a deterministic timer, not a race. The carrier's held final
+// mapped store flushes when the ANE idles out (~38 s) and smears a 16-byte
+// carrier structure over the entry. The settle loop's ack reads are pure
+// kernel calls (no ANE activity), so the ANE idles inside the window and the
+// mismatch line catches the flush; repair then restores the entry.
+static const NSTimeInterval kFreezeSettleBudgetSeconds = 42.0;
 static const NSTimeInterval kRetargetSettleBudgetSeconds = 0.5;
 static const uint64_t kBulkSessionLimitMilliseconds =
     30ULL * 60ULL * 1000ULL;
@@ -394,9 +400,11 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     // with a 16-byte carrier structure -- a signed zone pointer plus a small
     // integer (far was a signed zone pointer, not the signed original; the
     // copyout count read back 2 instead of 4). A single read-back observes the
-    // clean first store before the late store lands, so settle on ack-window
-    // reads across a three-second budget and repair data and count through the
-    // exact path when the entry is damaged.
+    // clean first store before the late store lands. Panics #4-#6 place the
+    // late store at a deterministic ~38 s after the freeze (the ANE idling out
+    // and flushing its held final store), so settle across a 42 s budget --
+    // the ack reads keep no ANE activity alive, the flush lands inside the
+    // window, and the mismatch line times it; repair restores data and count.
     NSError *afterFreezeError = nil;
     if (![self settleOrRepair:originalData
                         count:(uint32_t)_target.bulkReadCount
