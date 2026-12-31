@@ -62,6 +62,11 @@ typedef struct {
     uint64_t startTicks;
     BOOL keepAliveRunning;
     dispatch_source_t keepAliveSource;
+    dispatch_source_t watchdogSource;
+    // Set around observed-write baseline reads: the gap restore must not
+    // clobber currentData between the baseline read and the write's
+    // range check.
+    BOOL skipGapRestore;
 } KRWBulkSessionState;
 
 // One persistent socket carrier. fds contains two app-owned file descriptors.
