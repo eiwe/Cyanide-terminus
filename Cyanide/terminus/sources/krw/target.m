@@ -354,7 +354,13 @@ BOOL KRWTargetConfigure(const KRWKernelLayout *layout,
                 zero = &kZeroGeneric;
                 break;
             }
-            configured.transientZeroWrite = redirectGeometry;
+            // Legacy subtype 5 (M2 iPads, 42-bit MTE) uses the same composed
+            // zero+max write path as the redirect plan that is validated on
+            // the A15 iPhone (issue #123) instead of the legacy subtype-5
+            // exact-write graph (plane 165). That graph is only exercised by
+            // this geometry and the frozen host_statistics64 copyout on it
+            // faults in the kernel (issues #107, #378).
+            configured.transientZeroWrite = YES;
             configured.zeroMapCount = 2;
             zero = &kZeroRedirect;
             break;
