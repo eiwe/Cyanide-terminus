@@ -114,20 +114,6 @@ static const uint16_t kSmearProbeWindows[] = {
 static const uint16_t kSmearSlotSteerQwords[] = {0x1e0, 0x1e8, 0x1f0};
 static const int64_t kSmearSlotSteerOffset = 0x1000;  // base-relative
 
-// Baseline expected value for one qword (0 when no baseline entry matches).
-static uint64_t KRWSmearExpectedQword(uint64_t base, uint64_t qwordOffset) {
-    for (size_t entry = 0;
-         entry < sizeof(kSmearBaseline) / sizeof(kSmearBaseline[0]);
-         ++entry) {
-        const KRWSmearBaselineEntry *baseline = &kSmearBaseline[entry];
-        if (baseline->offset != qwordOffset) continue;
-        return baseline->slideRelative
-            ? (uint64_t)(base + baseline->value)
-            : (uint64_t)baseline->value;
-    }
-    return 0;
-}
-
 // beta60 -- warm-then-steer, with hang-naming emits. The bomb (panics
 // 180724/181403/181756: kfree or aperture, victim x8=slide+0xb887558,
 // pc-link 0x8d22b24, task aned) fires at PROBE-PHASE-START +~30-50 s in
@@ -169,6 +155,20 @@ static const KRWSmearBaselineEntry kSmearBaseline[] = {
     {0x680, -0x2078, 1},        {0x688, -0x2068, 1},
     {0x690, -0x2058, 1},        {0x698, -0x2048, 1},
 };
+
+// Baseline expected value for one qword (0 when no baseline entry matches).
+static uint64_t KRWSmearExpectedQword(uint64_t base, uint64_t qwordOffset) {
+    for (size_t entry = 0;
+         entry < sizeof(kSmearBaseline) / sizeof(kSmearBaseline[0]);
+         ++entry) {
+        const KRWSmearBaselineEntry *baseline = &kSmearBaseline[entry];
+        if (baseline->offset != qwordOffset) continue;
+        return baseline->slideRelative
+            ? (uint64_t)(base + baseline->value)
+            : (uint64_t)baseline->value;
+    }
+    return 0;
+}
 // Progress heartbeat every 32 windows (~22 s): a stalled read must be
 // distinguishable from a slow one in the chain log. Set only around the
 // S1/S2 snapshots (main thread, before the watchdog starts).
