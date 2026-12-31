@@ -684,7 +684,12 @@ static BOOL KRWDirectLoadClonedModel(
                             // description on an arbitrary ivar builds the
                             // full string before truncation (a huge buffer
                             // ivar -> OOM/hang -> jetsam, no crash report).
-                            value = [NSString stringWithFormat:@"<%@>",
+                            // %s, not %@: object_getClassName returns a
+                            // const char * -- %@ treats it as an object and
+                            // description-garbage PAC-fails (Cyanide-
+                            // 135304: crash inside stringWithFormat after
+                            // object_getClassName).
+                            value = [NSString stringWithFormat:@"<%s>",
                                 object_getClassName(v)];
                         }
                     } @catch (__unused NSException *e) { value = @"<ex>"; }
