@@ -310,6 +310,7 @@ static BOOL KRWDirectLoadClonedModel(
     dispatch_queue_t _cleanupQueue;
     dispatch_queue_t _unloadQueue;
     BOOL _sessionHintSent;
+    NSString *_lastHintPath;
     NSLock *_loadAdmissionLock;
     NSCondition *_unloadCondition;
     NSUInteger _pendingUnloads;
@@ -614,6 +615,17 @@ static BOOL KRWDirectLoadClonedModel(
     return [parts componentsJoinedByString:@" | "];
 }
 
+- (void)rehintSession {
+    // The carrier-prep loads (seq 1-159) run before begin sets the trace
+    // block: the first hint fired silently (beta23's log had zero HINT
+    // lines) and _sessionHintSent stayed YES. Re-send with the trace live
+    // so the log shows the candidate + error -- and the re-send is itself
+    // a second chance if the silent one failed.
+    if (!_lastPingedModel) return;
+    _sessionHintSent = NO;
+    [self sessionHintStartForModel:_lastPingedModel handle:0
+                         assetPath:_lastHintPath ?: @""];}
+
 - (void)keepAlivePing {
     id model = _lastPingedModel;
     if (!model) {
@@ -640,6 +652,7 @@ static BOOL KRWDirectLoadClonedModel(
                        assetPath:(NSString *)path {
     if (_sessionHintSent) return;
     _sessionHintSent = YES;
+    _lastHintPath = path;
     SEL sel = NSSelectorFromString(
         @"sessionHintWithModel:hint:options:report:error:");
     if (![_client respondsToSelector:sel]) {

@@ -163,6 +163,25 @@ static dispatch_source_t g_sigterm_source;
             settings_run_actions();
         });
     }
+    // Auto-run (automation): a .autorun file in Documents -- pushed over
+    // USB by the loop -- drives the chain at launch without the
+    // confirmation alert; Block Updates follows once the session admits.
+    {
+        NSURL *docs = [[[NSFileManager defaultManager]
+                        URLsForDirectory:NSDocumentDirectory
+                               inDomains:NSUserDomainMask] firstObject];
+        NSString *flag = docs
+            ? [[docs URLByAppendingPathComponent:@".autorun"] path] : nil;
+        if (flag.length && [[NSFileManager defaultManager]
+                             fileExistsAtPath:flag]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                            (int64_t)(3 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                log_user("[AUTORUN] .autorun present -- starting auto-run\n");
+                settings_autorun_exploit();
+            });
+        }
+    }
     cyanide_launch_trace("didFinishLaunching: exit");
     return YES;
 }

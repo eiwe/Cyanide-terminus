@@ -525,6 +525,10 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         __strong typeof(weakSelf) self = weakSelf;
         [self emit:line];
     };
+    // Re-send the session hint with the trace block live: the carrier-prep
+    // loads (seq 1-159) fired the first hint silently (beta23: zero HINT
+    // lines despite the hook being in the load path).
+    [_transport rehintSession];
     // 1 s watchdog: the late store can land between reads; the gap restore
     // keeps the gap safe, the watchdog catches damage within one poll.
     [self startWatchdog];

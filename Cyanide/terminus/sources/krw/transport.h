@@ -60,6 +60,9 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 // session-guardable).
 - (void)sessionHintStartForModel:(id)model handle:(uint64_t)handle
                        assetPath:(NSString *)path;
+// Re-send the session hint with the trace block live (the carrier-prep
+// hint fired silently before begin ran).
+- (void)rehintSession;
 
 @property(nonatomic, copy, nullable) void (^unloadTrace)(
     NSUInteger sequence, NSString *operationName, BOOL suppressed,
