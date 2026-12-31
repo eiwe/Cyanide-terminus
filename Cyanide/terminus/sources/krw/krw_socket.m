@@ -716,6 +716,7 @@ typedef struct {
                 break;
             }
             passed = YES;
+            [self emit:@"KRW socket carrier setup passed"];
         } while (0);
     } @finally {
         if (setupReadSessionOpen) {

@@ -611,9 +611,13 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     // resource field. Every teardown kfree's the smeared field (panic #11),
     // so suppress unloads from here on and leak the programs instead.
     _transport.suppressUnloads = YES;
+    [self emit:[NSString stringWithFormat:@"KBULK REPAIR start expected=%@",
+        KRWHex64(expectedPointer)]];
     BOOL ok = [self write64ExactAtAddress:_bulk.control + 0x18
                                     value:expectedPointer
                                     error:error];
+    [self emit:[NSString stringWithFormat:@"KBULK REPAIR data=%@", ok ?
+        @"ok" : @"failed"]];
     if (ok) {
         ok = [self write64ExactAtAddress:_bulk.control + 0x20
                                    value:(uint64_t)expectedCount
@@ -664,8 +668,14 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
 - (void)startKeepAlivePing {
     if (_bulk.keepAliveRunning) return;
     _bulk.keepAliveRunning = YES;
+    // Global user-initiated queue, not main: socket setup runs 20-40 s
+    // synchronously on main (panic #10/#12), so a main-queue ping never
+    // fires during it -- and during/after setup is exactly when aned's idle
+    // timer must be kept alive. The watchdog source proved this queue works
+    // under the held-memory conditions.
     dispatch_source_t source = dispatch_source_create(
-        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
     _bulk.keepAliveSource = source;
     const uint64_t interval =
         (uint64_t)(kKeepAlivePingIntervalSeconds * NSEC_PER_SEC);
@@ -678,18 +688,20 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         if (!self || !self->_bulk.keepAliveRunning || !self->_bulk.active) {
             return;
         }
-        [self emit:@"KBULK KEEPALIVE pinging"];
+        // Lock-free XPC ping first: it resets aned's idle timer even when
+        // the transport lock is held by an in-flight (or hung) load -- the
+        // panic #11/#12 endgame.
+        [self->_transport keepAlivePing];
         NSError *pingError = nil;
-        if (![self write64ExactAtAddress:self->_target.scratchBase +
+        BOOL ok = [self write64ExactAtAddress:self->_target.scratchBase +
                 KRWReversibleScratchOffset
                                    value:0
-                                   error:&pingError]) {
-            [self emit:[NSString stringWithFormat:
-                @"KBULK KEEPALIVE ping failed: %@",
-                pingError.localizedDescription ?: @"unknown"]];
-            return;
-        }
-        [self emit:@"KBULK KEEPALIVE ping"];
+                                   error:&pingError];
+        [self emit:[NSString stringWithFormat:@"KBULK PING %@%@",
+            ok ? @"ok" : @"failed",
+            pingError && !ok
+                ? [NSString stringWithFormat:@" (%@)",
+                    pingError.localizedDescription] : @"]"]];
     });
     dispatch_resume(source);
     [self emit:@"KBULK KEEPALIVE timer armed"];
@@ -731,7 +743,9 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
                sizeof(observedCount));
         if (observed == self->_bulk.currentData &&
             observedCount == (uint32_t)self->_target.bulkReadCount) {
-            [self emit:@"KBULK WATCHDOG ok"];
+            self->_bulk.watchdogTicks++;
+            [self emit:[NSString stringWithFormat:@"KBULK WATCHDOG ok #%lu",
+                (unsigned long)self->_bulk.watchdogTicks]];
             return;
         }
         [self emit:[NSString stringWithFormat:

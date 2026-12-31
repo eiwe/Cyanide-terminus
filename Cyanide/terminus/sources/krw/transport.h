@@ -34,6 +34,12 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 - (void)setStopReadRetriesAfterObservedStore:(BOOL)enabled;
 - (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout
                                  error:(NSError **)error;
+// Lock-free XPC-level keep-alive: a programHandle read on the most recent
+// model proxy crosses to aned and resets its idle timer without touching
+// the transport lock (panic #11/#12: the repair's load hung holding the
+// lock, aned idled ~30 s, the driver tore the client's programs down and
+// kfree'd the smeared resource field).
+- (void)keepAlivePing;
 
 // Panic #11: a late carrier store smears a loaded program's driver-side
 // resource field; every teardown then kfree's the smeared field (kfree of a

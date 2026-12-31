@@ -63,6 +63,7 @@ typedef struct {
     BOOL keepAliveRunning;
     dispatch_source_t keepAliveSource;
     dispatch_source_t watchdogSource;
+    NSUInteger watchdogTicks;
     // Set around observed-write baseline reads: the gap restore must not
     // clobber currentData between the baseline read and the write's
     // range check.

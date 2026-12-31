@@ -301,6 +301,7 @@ static BOOL KRWDirectLoadClonedModel(
     SEL _inputsSelector;
     SEL _outputsSelector;
     NSMutableArray *_heldObjects;
+    id _lastPingedModel;
     dispatch_queue_t _cleanupQueue;
     NSLock *_loadAdmissionLock;
     NSCondition *_unloadCondition;
@@ -553,11 +554,26 @@ static BOOL KRWDirectLoadClonedModel(
     // Unobserved callers keep the conservative, device-bounded fallback.
     // A caller that has synchronously observed its exact mapped store may ask
     // for immediate teardown through acknowledgeObservedLoadResult:error:.
+    // Main queue, not _cleanupQueue: the cleanup queue's worker spawn is one
+    // of the things 4.6 GB held + 800 parked stacks starves (panic #8 family)
+    // -- tickets never fired and the unload trace stayed empty.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, KRWUnloadDelayNS),
-                   _cleanupQueue, ^{
+                   dispatch_get_main_queue(), ^{
         [self performUnloadTicket:ticket];
     });
     return ticket;
+}
+
+- (void)keepAlivePing {
+    id model = _lastPingedModel;
+    if (!model) return;
+    // programHandle on the model proxy crosses to aned (the unload path
+    // reads it through NSSelectorFromString -- a dynamic proxy selector).
+    @try {
+        ((uint64_t (*)(id, SEL))objc_msgSend)(model, _handleSelector);
+    } @catch (NSException *exception) {
+        // The proxy died with its program; the next load replaces it.
+    }
 }
 
 - (BOOL)acknowledgeObservedLoadResult:(KRWModelLoadResult *)result
@@ -574,7 +590,7 @@ static BOOL KRWDirectLoadClonedModel(
             @"loaded ANE result has no unload ticket");
         return NO;
     }
-    dispatch_async(_cleanupQueue, ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
         [self performUnloadTicket:ticket];
     });
     return YES;
@@ -829,6 +845,7 @@ static BOOL KRWDirectLoadClonedModel(
     }
 
     [_heldObjects addObjectsFromArray:@[packageURL, model, options, data]];
+    _lastPingedModel = model;
     NSError *loadError = nil;
     NSException *caught = nil;
     uint64_t programHandle = 0;
