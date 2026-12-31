@@ -1037,11 +1037,15 @@ static BOOL KRWDirectLoadClonedModel(
     }
 
     NSArray *loadObjects = @[packageURL, model, options, data];
+    // The ping model + session hint register REGARDLESS of the handle:
+    // err=53 (post-store reject, stage 4) is the expected redirect-geometry
+    // outcome -- the store landed, the program exists driver-side, the
+    // handle reads 0. Gating them on handle != 0 (beta21b/22) meant the
+    // ping never had a model and the hint never fired.
+    _lastPingedModel = model;
+    [self sessionHintStartForModel:model handle:programHandle
+                         assetPath:packageURL.path];
     if (programHandle != 0) {
-        // First program to load registers the client session with the
-        // driver (session-guarded teardown -- the ANEProgramResource bomb).
-        [self sessionHintStartForModel:model handle:programHandle
-                             assetPath:packageURL.path];
         result.unloadTicket = [self scheduleUnloadModel:model
             options:options data:data url:packageURL sequence:sequence
             operation:operation];
@@ -1209,13 +1213,14 @@ static BOOL KRWDirectLoadClonedModel(
                     (long)result.loadError.code);
             }
             NSArray *loadObjects = @[url, model, options, data];
+            // Ping model + session hint regardless of the handle (post-store
+            // reject: the store landed, handle reads 0 -- beta22's LOAD
+            // trace showed every load at loaded=0 handle=0 err=53).
+            _lastPingedModel = model;
+            [self sessionHintStartForModel:model
+                                     handle:result.programHandle
+                                  assetPath:url.path];
             if (result.programHandle != 0) {
-                // The direct path never set _lastPingedModel (clone only) --
-                // beta21b's ping logged "no model" forever.
-                _lastPingedModel = model;
-                [self sessionHintStartForModel:model
-                                         handle:result.programHandle
-                                      assetPath:url.path];
                 result.unloadTicket = [self scheduleUnloadModel:model
                     options:options data:data url:url sequence:_sequence
                     operation:operation];
