@@ -296,6 +296,15 @@ static BOOL KRWDirectLoadClonedModel(
     return success;
 }
 
+@interface KRWTransport ()
+- (NSString *)installReplyHook;
+// The _client ivar lives in the class extension further down (declared after
+// this category); the hook reads it through this accessor (implemented in
+// the main @implementation, where the ivar is visible) so the category
+// compiles.
+- (id)replyHookClientObject;
+@end
+
 #pragma mark - beta47 instrument A: the connection reply hook
 
 // Reply signature of the connection's
@@ -431,14 +440,6 @@ static NSString *KRWReplyErrorSummary(NSError *error) {
     return @"not installed";
 }
 
-@end
-
-@interface KRWTransport ()
-- (NSString *)installReplyHook;
-// The _client ivar lives in the class extension below (declared after this
-// category); the hook reads it through this accessor (implemented in the
-// main @implementation, where the ivar is visible) so the category compiles.
-- (id)replyHookClientObject;
 @end
 
 @interface KRWTransport () {
