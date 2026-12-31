@@ -525,6 +525,34 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
                 cleanupError.localizedDescription] : @""]
                          code:84 error:error];
     }
+    // beta57 -- probe+repair INSIDE the freeze settle, before the bomb.
+    // The fuse is anchored at the freeze write (beta54: +73.8, beta55:
+    // +73.8 exact; beta56: +63 mid-repair -- "carrier-ready +77" of
+    // beta42-46 was this same anchor, freeze-write ~= carrier-ready +~2 s).
+    // Beta56's interleaved probe ran AFTER the 42 s settle, so its write-
+    // back ended at freeze+~80 and the bomb arrived at +74 mid-probe
+    // (window 6/12). The repair has to complete inside ~+70: run it HERE,
+    // immediately after the freeze write -- 12 windows x ~2-3.5 s = ~30-42 s,
+    // done by freeze+~45, well inside the fuse. Then the FREEZE settle runs
+    // to completion AFTER the probe (the probe's retargets move entry+0x18;
+    // the gap-restore puts it back; the settle's ack reads must run after
+    // the probe anyway), which also covers the probe racing the delayed
+    // two-map store. Cross-check: the NEXT run's S2 diff shows whether the
+    // write-back held. If the bomb still fires on a repaired window, the
+    // follow-up is the watchdog re-repairing the 12 windows for the
+    // session's life.
+    {
+        double fuseTicks = (double)BulkElapsedMilliseconds(_bulk.startTicks);
+        [self emit:[NSString stringWithFormat:@"KBULK FUSE probe start "
+                          @"t=%+.1fs", fuseTicks / 1000.0]];
+    }
+    [self smearProbeAgainstBaselineWithTag:@"S2"];
+    {
+        double fuseTicks = (double)BulkElapsedMilliseconds(_bulk.startTicks);
+        [self emit:[NSString stringWithFormat:@"KBULK FUSE probe done "
+                          @"t=%+.1fs", fuseTicks / 1000.0]];
+    }
+
     // The H18 max carrier can touch the neighboring qwords. The 24B156 panic
     // pins the disease precisely: the subtype-5 two-map carrier's final mapped
     // store can land after the load returns and overwrite entry+0x18/+0x20
@@ -622,21 +650,17 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     // did not rewrite during it). If the bomb's fuel is the window's
     // repinned state, the repair kills it; S2B's diff proves the engine
     // races (or does not) the write-back.
-    // beta56 -- interleaved probe+repair. The ladder of deaths: beta54
-    // (probe -> 42-write REPAIR storm) and beta55 (same, suppressUnloads
-    // already YES from the top of begin, per-write lines) BOTH died at
-    // S2-start +31.5 s -- ~7 writes into the write-back, no crash report,
-    // no panic: a write-path/admission cliff in the 42-write storm, not an
-    // unload teardown (beta55 had zero tickets and still died). So there is
-    // no storm: each probe window is read, diffed, and written back
-    // immediately (12 x ~3.15 s ~ 38 s), the standalone REPAIR phase and
-    // S2B go away, and the NEXT run's S2 is the verification (its diff
-    // against the embedded baseline shows whether the prior write-back
-    // held). suppressUnloads stays YES from the top of begin (the
-    // teardown-driven bomb stays dead); the session then runs the normal
-    // flow -- keepalive, dumps, rehint, watchdog, socket setup, inspect --
-    // and the question is whether it simply survives.
-    [self smearProbeAgainstBaselineWithTag:@"S2"];
+    // beta56 -- interleaved probe+repair lived HERE (after the primitives
+    // switch, after the 42 s FREEZE settle): each probe window is read,
+    // diffed, and written back immediately, no storm. It worked
+    // mechanically (10/12 windows written ok, incl. the bomb's far +0x68)
+    // but started at freeze+~42 and ran out of fuse at +63 (bomb at +74).
+    // beta57 moved the whole probe+repair block UP to right after the
+    // freeze write (see there) -- the fuse anchor, not the data, was the
+    // budget. suppressUnloads stays YES from the top of begin; the session
+    // then runs the normal flow -- keepalive, dumps, rehint, watchdog,
+    // socket setup, inspect -- and the question is whether it simply
+    // survives on a repaired window.
 
     // Keep-alive queue created + pre-warmed HERE, before carrier prep and
     // the first ANE load: panic #16 showed the keep-alive source (armed in
