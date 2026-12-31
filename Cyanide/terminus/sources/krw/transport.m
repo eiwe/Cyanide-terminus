@@ -784,8 +784,26 @@ static BOOL KRWDirectLoadClonedModel(
     // values ride in options: (the kext's "skip hint, no value for ..."
     // message names the options keys). ANEClientHints itself is a kext-side
     // class -- absent app-side (beta24's dump found no such class).
+    // beta35: the client validates model.programHandle != 0 -- every load
+    // is a post-store reject (err=53 by design) so the ivar stays 0 and the
+    // hint answers "invalid model". Plant a nonzero handle via object_setIvar
+    // (the ivar is a scalar Q: the store writes the raw bits, no retain).
+    // If the error changes from "invalid model" to anything else, we are
+    // past the client-side gate and the kext is the next question.
+    uint64_t hintHandle = handle ? handle : 0x1234;
+    Ivar handleIvar = class_getInstanceVariable(object_getClass(model),
+                                                "_programHandle");
+    if (handleIvar) {
+        object_setIvar(model, handleIvar, (id)(uintptr_t)hintHandle);
+        if (self.trace) {
+            self.trace([NSString stringWithFormat:@"KRW HINT plant handle=%#llx ivar=ok",
+                (unsigned long long)hintHandle]);
+        }
+    } else if (self.trace) {
+        self.trace(@"KRW HINT plant handle=?? no _programHandle ivar");
+    }
     NSDictionary *hintOptions = @{
-        @"ANEClientProgramHandle": @(handle),
+        @"ANEClientProgramHandle": @(hintHandle),
         @"ANEClientModelAssetPath": path ?: @"",
     };
     NSArray<NSArray *> *hints = @[
