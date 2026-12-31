@@ -741,6 +741,37 @@ static BOOL KRWDirectLoadClonedModel(
         [parts addObject:[NSString stringWithFormat:@"%@ %@", label,
             [lines componentsJoinedByString:@" | "]]];
     }
+    // beta38: sessionHintWithModel: validates the model then dispatches to
+    // processSessionHint:options:report:error: -- NOT on _ANEClient (the
+    // 73-method dump lacks it; beta37 got EX unrecognized selector one
+    // level deeper). Find the carrier: the client's real class chain, the
+    // public ANEClient, and every class that responds to the selector.
+    SEL processSel = NSSelectorFromString(@"processSessionHint:options:report:error:");
+    NSMutableString *chain = [NSMutableString stringWithString:@""];
+    for (Class c = object_getClass(_client);
+         c && c != [NSObject class];
+         c = class_getSuperclass(c)) {
+        [chain appendString:[NSString stringWithFormat:@"%@ ",
+            [NSString stringWithUTF8String:class_getName(c)]]];
+    }
+    Class publicClient = NSClassFromString(@"ANEClient");
+    [parts addObject:[NSString stringWithFormat:@"client chain: %@| ANEClient public: %@ process=%@",
+        chain,
+        publicClient ? @"yes" : @"absent",
+        publicClient && [publicClient instancesRespondToSelector:processSel] ? @"yes" : @"no"]];
+    unsigned int clsCount = 0;
+    Class *allClasses = class_copyClassList(&clsCount);
+    NSMutableArray<NSString *> *carriers = [NSMutableArray array];
+    for (unsigned int i = 0; i < clsCount; ++i) {
+        if ([allClasses[i] instancesRespondToSelector:processSel]) {
+            [carriers addObject:[NSString stringWithUTF8String:
+                class_getName(allClasses[i])]];
+        }
+    }
+    free(allClasses);
+    [parts addObject:[NSString stringWithFormat:@"processSessionHint carriers(%lu): %@",
+        (unsigned long)carriers.count,
+        [carriers componentsJoinedByString:@","]]];
     return [parts componentsJoinedByString:@" || "];
 }
 
