@@ -879,7 +879,12 @@ static BOOL KRWDirectLoadClonedModel(
         id program = object_getIvar(model, programIvar);
         if (!program) {
             Class programClass = NSClassFromString(@"_ANEProgramForEvaluation");
-            program = programClass ? [[programClass alloc] init] : nil;
+            // beta42: alloc/init returned nil twice (no plant-program trace;
+            // the class guards init -- it wants a controller). build 41's
+            // dump confirms the program's handle ivar is _programHandle (Q).
+            // class_createInstance makes a zeroed instance directly (isa set,
+            // ivars zero, no init side effects).
+            program = programClass ? class_createInstance(programClass, 0) : nil;
         }
         if (program) {
             Ivar progHandleIvar = class_getInstanceVariable(object_getClass(program),
