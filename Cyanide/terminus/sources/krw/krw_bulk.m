@@ -21,6 +21,7 @@ static const useconds_t kBulkPointerStabilityDelayUS = 20 * 1000;
 static const NSUInteger kBulkPointerVerifyRounds = 3;
 static const NSTimeInterval kBulkPointerSettleBudgetSeconds = 1.0;
 static const NSTimeInterval kFreezeSettleBudgetSeconds = 3.0;
+static const NSTimeInterval kRetargetSettleBudgetSeconds = 0.5;
 static const uint64_t kBulkSessionLimitMilliseconds =
     30ULL * 60ULL * 1000ULL;
 #if !KRW_SETUP_ONLY
@@ -113,9 +114,11 @@ static NSData *BulkHostStatisticsCacheCopy(
 - (BOOL)repairBulkReadPointer:(uint64_t)expectedPointer
                         count:(uint32_t)expectedCount
                         error:(NSError **)error;
-- (BOOL)repairableSettle:(uint64_t)expectedPointer
-                   count:(uint32_t)expectedCount
-                   error:(NSError **)error;
+- (BOOL)settleOrRepair:(uint64_t)expectedPointer
+                 count:(uint32_t)expectedCount
+                budget:(NSTimeInterval)budgetSeconds
+                   tag:(NSString *)tag
+                 error:(NSError **)error;
 - (BOOL)waitForBulkReadDataPointer:(uint64_t)value
                              error:(NSError **)error;
 #if !KRW_SETUP_ONLY
@@ -395,9 +398,11 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     // reads across a three-second budget and repair data and count through the
     // exact path when the entry is damaged.
     NSError *afterFreezeError = nil;
-    if (![self repairableSettle:originalData
-                          count:(uint32_t)_target.bulkReadCount
-                          error:&afterFreezeError]) {
+    if (![self settleOrRepair:originalData
+                        count:(uint32_t)_target.bulkReadCount
+                       budget:kFreezeSettleBudgetSeconds
+                          tag:@"FREEZE"
+                        error:&afterFreezeError]) {
         NSError *cleanupError = nil;
         BOOL cleaned = [self endBulkReadSessionWithError:&cleanupError];
         return [self fail:[NSString stringWithFormat:
@@ -420,6 +425,25 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         return [self fail:[NSString stringWithFormat:
             @"bulk frozen-cache check failed kr=0x%x count=%u; cleanup=%@%@",
             hostReturn, hostCount, cleaned ? @"succeeded" : @"failed",
+            cleanupError ? [NSString stringWithFormat:@" (%@)",
+                cleanupError.localizedDescription] : @""]
+                         code:84 error:error];
+    }
+
+    // Brackets the first copyout: a late store landing during or right after
+    // the frozen check would otherwise persist into the live session.
+    NSError *frozenSettleError = nil;
+    if (![self settleOrRepair:originalData
+                        count:(uint32_t)_target.bulkReadCount
+                       budget:kBulkPointerSettleBudgetSeconds
+                          tag:@"FROZEN"
+                        error:&frozenSettleError]) {
+        NSError *cleanupError = nil;
+        BOOL cleaned = [self endBulkReadSessionWithError:&cleanupError];
+        return [self fail:[NSString stringWithFormat:
+            @"bulk frozen-cache pointer settle failed: %@; cleanup=%@%@",
+            frozenSettleError.localizedDescription ?: @"unknown",
+            cleaned ? @"succeeded" : @"failed",
             cleanupError ? [NSString stringWithFormat:@" (%@)",
                 cleanupError.localizedDescription] : @""]
                          code:84 error:error];
@@ -554,20 +578,22 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     return ok;
 }
 
-// Settle-then-repair: the freeze path's entry point. A mismatch during the
-// first settle means the late store landed; repair through the exact path and
-// re-settle. Returns the final state.
-- (BOOL)repairableSettle:(uint64_t)expectedPointer
-                   count:(uint32_t)expectedCount
-                   error:(NSError **)error {
+// Settle-then-repair: poll the ack window across the budget; on a mismatch
+// (the late carrier store landed) repair data and count through the exact
+// path and re-settle. Returns the final state.
+- (BOOL)settleOrRepair:(uint64_t)expectedPointer
+                 count:(uint32_t)expectedCount
+                budget:(NSTimeInterval)budgetSeconds
+                   tag:(NSString *)tag
+                 error:(NSError **)error {
     if ([self settleBulkReadPointer:expectedPointer
                               count:expectedCount
-                             budget:kFreezeSettleBudgetSeconds
-                                tag:@"FREEZE"
+                             budget:budgetSeconds
+                                tag:tag
                               error:error]) {
         return YES;
     }
-    [self emit:@"KBULK FREEZE_SETTLE repairing"];
+    [self emit:[NSString stringWithFormat:@"KBULK %@_SETTLE repairing", tag]];
     return [self repairBulkReadPointer:expectedPointer
                                  count:expectedCount
                                  error:error];
@@ -645,6 +671,21 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     if (!issued) return NO;
 
     if (![self waitForBulkReadDataPointer:value error:error]) {
+        return NO;
+    }
+    // Settle every retarget: panic #5 showed the 3 s freeze settle passing
+    // clean 38 s before the panic, so the late carrier store comes from
+    // session writes -- each retarget is another max-carrier write with the
+    // same late-store disease. Full-budget settle; on mismatch repair data
+    // and count and re-settle. A failed settle leaves pointerUncertain set,
+    // so the next retarget takes the exact path.
+    if (![self settleOrRepair:value
+                        count:(uint32_t)_target.bulkReadCount
+                       budget:kRetargetSettleBudgetSeconds
+                          tag:@"RETARGET"
+                        error:error]) {
+        [self releaseObservedLoadResult:zeroResult];
+        [self releaseObservedLoadResult:maxResult];
         return NO;
     }
     [self releaseObservedLoadResult:zeroResult];
