@@ -674,6 +674,7 @@ static BOOL KRWDirectLoadClonedModel(
             [lines componentsJoinedByString:@" | "]]];
     }
     return [parts componentsJoinedByString:@" || "];
+}
 
 - (void)keepAlivePing {
     id model = _lastPingedModel;
