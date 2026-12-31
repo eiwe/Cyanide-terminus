@@ -296,6 +296,151 @@ static BOOL KRWDirectLoadClonedModel(
     return success;
 }
 
+#pragma mark - beta47 instrument A: the connection reply hook
+
+// Reply signature of the connection's
+// loadModel:sandboxExtension:options:qos:withReply: (same shape the
+// KRWDirectLoadClonedModel reply block already uses). Handle-hunt candidate
+// 1: the err=53 loads ride the direct model-proxy path where the
+// programHandle proxy getter is structurally 0 (plan step 0: zero "clone"
+// lines in every chain log), so the only place a handle can surface is this
+// reply -- logged even when ok=NO, because the post-store-reject happens in
+// the reply path itself.
+typedef void (^KRWConnectionReplyBlock)(BOOL ok, NSDictionary *attributes,
+                                        uint64_t handle,
+                                        uint64_t intermediateHandle,
+                                        char queueDepth, uint32_t numInputs,
+                                        uint32_t numOutputs,
+                                        NSString *cacheIdentifier,
+                                        NSError *error);
+
+static void (^sKRWReplyTrace)(NSString *line);
+static IMP sKRWReplyOriginalImp;
+static SEL sKRWReplySelector;
+static NSString *sKRWReplyHookClassName;
+
+static NSLock *KRWReplyTraceLock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    return lock;
+}
+
+static NSString *KRWReplyErrorSummary(NSError *error) {
+    NSString *description = error.localizedDescription ?: @"";
+    if (description.length <= 80) return description;
+    return [description substringToIndex:80];
+}
+
+@implementation KRWTransport (ReplyHook)
+
+// Class-level method_setImplementation on the first class that resolves
+// loadModel:sandboxExtension:options:qos:withReply:. Candidate order:
+// _ANEDaemonConnection (and its superclasses) first -- it covers clients
+// whose runtime class inherits the hook -- then the _client runtime class
+// chain. The wrapper is a pure forward: log (when the trace is live) then
+// call the original imp with a wrapped reply block that logs and forwards.
+// The wrapper never touches transport state.
+- (NSString *)installReplyHook {
+    if (sKRWReplyOriginalImp) {
+        return [NSString stringWithFormat:@"already installed on %@",
+            sKRWReplyHookClassName ?: @"?"];
+    }
+    SEL selector = NSSelectorFromString(
+        @"loadModel:sandboxExtension:options:qos:withReply:");
+    if (!selector) return @"hook: selector unavailable";
+    NSMutableArray<Class> *candidates = [NSMutableArray array];
+    for (Class cls = NSClassFromString(@"_ANEDaemonConnection"); cls;
+         cls = class_getSuperclass(cls)) {
+        if ([candidates containsObject:cls]) break;
+        [candidates addObject:cls];
+    }
+    for (Class cls = object_getClass([self replyHookClientObject]); cls;
+         cls = class_getSuperclass(cls)) {
+        if ([candidates containsObject:cls]) continue;
+        [candidates addObject:cls];
+    }
+    for (Class cls in candidates) {
+        if (![cls instancesRespondToSelector:selector]) continue;
+        Method method = class_getInstanceMethod(cls, selector);
+        if (!method) continue;
+        // __block so the wrapper sees the original imp even if a call lands
+        // between setImplementation and the assignment below (nothing loads
+        // during startForTarget, but the box makes it airtight).
+        __block IMP originalImp = 0;
+        __block SEL hookSelector = selector;
+        IMP hook = imp_implementationWithBlock(
+            ^(id self, id model, id sandboxExtension, NSDictionary *options,
+              unsigned int qos, KRWConnectionReplyBlock reply) {
+                KRWConnectionReplyBlock originalReply = reply;
+                KRWConnectionReplyBlock wrapped = ^(
+                        BOOL ok, NSDictionary *attributes,
+                        uint64_t handle, uint64_t intermediateHandle,
+                        char queueDepth, uint32_t numInputs,
+                        uint32_t numOutputs, NSString *cacheIdentifier,
+                        NSError *error) {
+                    void (^trace)(NSString *) = nil;
+                    NSLock *lock = KRWReplyTraceLock();
+                    [lock lock];
+                    trace = sKRWReplyTrace;
+                    [lock unlock];
+                    if (trace) {
+                        trace([NSString stringWithFormat:
+                            @"KRW REPLY ok=%d handle=0x%llx interm=0x%llx "
+                             @"err=%ld %@",
+                            ok, (unsigned long long)handle,
+                            (unsigned long long)intermediateHandle,
+                            (long)error.code,
+                            KRWReplyErrorSummary(error)]);
+                    }
+                    if (originalReply) {
+                        originalReply(ok, attributes, handle,
+                                      intermediateHandle, queueDepth,
+                                      numInputs, numOutputs,
+                                      cacheIdentifier, error);
+                    }
+                };
+                ((void (*)(id, SEL, id, id, NSDictionary *, unsigned int, id))
+                    originalImp)(self, hookSelector, model,
+                                 sandboxExtension, options, qos, wrapped);
+            });
+        IMP original = method_setImplementation(method, hook);
+        if (!original) return @"hook: method_setImplementation returned NULL";
+        originalImp = original;
+        sKRWReplyOriginalImp = original;
+        sKRWReplySelector = selector;
+        sKRWReplyHookClassName = NSStringFromClass(cls);
+        return [NSString stringWithFormat:@"installed on %@",
+            NSStringFromClass(cls)];
+    }
+    return @"no selector on _ANEDaemonConnection or the client class chain";
+}
+
+- (void)setReplyTraceBlock:(void (^)(NSString *))block {
+    NSLock *lock = KRWReplyTraceLock();
+    [lock lock];
+    sKRWReplyTrace = [block copy];
+    [lock unlock];
+}
+
+- (NSString *)replyHookStatus {
+    if (sKRWReplyOriginalImp) {
+        return [NSString stringWithFormat:@"installed on %@",
+            sKRWReplyHookClassName ?: @"?"];
+    }
+    return @"not installed";
+}
+
+@end
+
+@interface KRWTransport ()
+- (NSString *)installReplyHook;
+// The _client ivar lives in the class extension below (declared after this
+// category); the hook reads it through this accessor (implemented in the
+// main @implementation, where the ivar is visible) so the category compiles.
+- (id)replyHookClientObject;
+@end
+
 @interface KRWTransport () {
     void *_framework;
     id _client;
@@ -334,6 +479,10 @@ static BOOL KRWDirectLoadClonedModel(
 @end
 
 @implementation KRWTransport
+
+- (id)replyHookClientObject {
+    return _client;
+}
 
 - (void)setStopReadRetriesAfterObservedStore:(BOOL)enabled {
     @synchronized (self) {
@@ -464,6 +613,15 @@ static BOOL KRWDirectLoadClonedModel(
         _unloadFailureCount = 0;
         _lastUnloadFailure = nil;
         _started = YES;
+        // beta47 instrument A: install the connection reply hook once, after
+        // _client is ready (idempotent -- the statics guard re-entry). The
+        // trace is nil until begin arms it, so carrier-prep replies forward
+        // silently.
+        NSString *hookStatus = [self installReplyHook];
+        if (_traceCarrierLifetime) {
+            fprintf(stderr, "KRW REPLY HOOK %s\n",
+                    hookStatus.UTF8String ?: "?");
+        }
         return YES;
     }
 }

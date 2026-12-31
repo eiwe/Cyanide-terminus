@@ -67,6 +67,18 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 // object -- ObjC-level recon for the hint).
 - (NSString *)aneModelReconDump;
 
+// beta47 instrument A (handle-hunt candidate 1, docs/plan-handle-hunt.md):
+// a class-level hook on the connection's
+// loadModel:sandboxExtension:options:qos:withReply: that logs every reply
+// while a trace block is live. The err=53 loads ride the direct model-proxy
+// path (transport.m:1608), whose programHandle getter is structurally 0 --
+// if any nonzero handle is carried, it is in this reply (even on ok=NO).
+// The hook is installed once in startForTarget; setReplyTraceBlock is armed
+// from begin, so carrier-prep replies forward silently and post-begin
+// replies are the sample. The wrapper never touches transport state.
+- (void)setReplyTraceBlock:(void (^_Nullable)(NSString *line))block;
+- (NSString *)replyHookStatus;
+
 @property(nonatomic, copy, nullable) void (^unloadTrace)(
     NSUInteger sequence, NSString *operationName, BOOL suppressed,
     uint64_t handleAfter, NSString *failure);
