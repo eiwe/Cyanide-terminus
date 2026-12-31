@@ -178,6 +178,23 @@ static dispatch_source_t g_sigterm_source;
                             (int64_t)(3 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
                 log_user("[AUTORUN] .autorun present -- starting auto-run\n");
+                // A USB launch is a background launch and the chain runs
+                // minutes holding ~4.6 GB: without an audio keep-alive plus a
+                // background assertion iOS can suspend or kill Cyanide
+                // mid-chain (beta32: two runs vanished with NO crash report
+                // at 8 s and 53 s). The keep-alive is the app's own silent-
+                // audio loop; the background task is never ended, so the
+                // assertion outlives the process.
+                ds_keepalive_apply_enabled(YES);
+                static UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
+                if (bgTask == UIBackgroundTaskInvalid) {
+                    bgTask = [[UIApplication sharedApplication]
+                        beginBackgroundTaskWithName:@"cyanide-autorun"
+                                  expirationHandler:^{
+                        // Intentionally no endBackgroundTask: hold the
+                        // assertion for the process lifetime.
+                    }];
+                }
                 settings_autorun_exploit();
             });
         }
