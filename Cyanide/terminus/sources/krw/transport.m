@@ -773,7 +773,11 @@ static BOOL KRWDirectLoadClonedModel(
         if (cls && [cls instancesRespondToSelector:processSel]) {
             [carriers addObject:name];
         }
-        free((void *)classNames[i]);
+        // NO free(classNames[i]): objc_copyClassNamesForImage hands back
+        // internal class-name pointers (class_getName-style), not strdup'd
+        // copies -- freeing one is a malloc abort (Cyanide-144935: SIGABRT
+        // in libsystem_malloc from Cyanide+0xb1180). Only the array is
+        // malloc'd.
     }
     free(classNames);
     [parts addObject:[NSString stringWithFormat:@"processSessionHint carriers(%lu): %@",
