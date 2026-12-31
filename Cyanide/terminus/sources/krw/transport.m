@@ -684,7 +684,7 @@ static BOOL KRWDirectLoadClonedModel(
         if (self.trace) self.trace([tag stringByAppendingString:@" start"]);
         @try {
             ((void (*)(id, SEL, id, id, id, void *, void *))objc_msgSend)(
-                _client, sel, model, hintName, opts, NULL, NULL, &hintError);
+                _client, sel, model, hintName, opts, NULL, &hintError);
             if (self.trace) {
                 self.trace([NSString stringWithFormat:@"%@ done error=%@",
                     tag, hintError ? hintError.localizedDescription
