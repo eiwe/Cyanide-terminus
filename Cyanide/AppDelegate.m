@@ -186,9 +186,10 @@ static dispatch_source_t g_sigterm_source;
                 // audio loop; the background task is never ended, so the
                 // assertion outlives the process.
                 ds_keepalive_apply_enabled(YES);
-                static UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
-                if (bgTask == UIBackgroundTaskInvalid) {
-                    bgTask = [[UIApplication sharedApplication]
+                static BOOL bgStarted = NO;
+                if (!bgStarted) {
+                    bgStarted = YES;
+                    [[UIApplication sharedApplication]
                         beginBackgroundTaskWithName:@"cyanide-autorun"
                                   expirationHandler:^{
                         // Intentionally no endBackgroundTask: hold the
