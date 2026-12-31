@@ -657,8 +657,35 @@ static BOOL KRWDirectLoadClonedModel(
                 // scalars get type+offset, no value read.
                 BOOL isObject = te[0] == '@' || te[0] == '#';
                 if (obj && !isObject) {
-                    value = [NSString stringWithFormat:@"scalar(%s)@+%ld", te,
-                        (long)ivar_getOffset(*iv)];
+                    // Integer scalars: read the value THROUGH the object
+                    // pointer + ivar offset (object_getIvar is objects-only).
+                    // The _programHandle/_state values decide whether the
+                    // hint's "invalid model" is a zero handle or a dead state.
+                    ptrdiff_t off = ivar_getOffset(*iv);
+                    const char *base = (const char *)obj;
+                    char buf[96];
+                    if (!strcmp(te, "c") || !strcmp(te, "B")) {
+                        char ch; memcpy(&ch, base + off, 1);
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%d", te, (long)off, ch);
+                    } else if (!strcmp(te, "C") || !strcmp(te, "s") || !strcmp(te, "S")) {
+                        long long v; unsigned long long uv;
+                        if (te[0] == 'C' || te[0] == 'S') { uv = 0; memcpy(&uv, base + off, 2); v = (long long)uv; }
+                        else { v = 0; memcpy(&v, base + off, 2); }
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%lld", te, (long)off, v);
+                    } else if (!strcmp(te, "i") || !strcmp(te, "I")) {
+                        long long v = 0; unsigned long long uv = 0;
+                        if (te[0] == 'I') { memcpy(&uv, base + off, 4); v = (long long)uv; }
+                        else { memcpy(&v, base + off, 4); }
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%lld", te, (long)off, v);
+                    } else if (!strcmp(te, "q") || !strcmp(te, "Q")) {
+                        long long v = 0; unsigned long long uv = 0;
+                        if (te[0] == 'Q') { memcpy(&uv, base + off, 8); v = (long long)uv; }
+                        else { memcpy(&v, base + off, 8); }
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%llu", te, (long)off, v);
+                    } else {
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld", te, (long)off);
+                    }
+                    value = [NSString stringWithUTF8String:buf];
                 } else if (obj) {
                     @try {
                         id v = object_getIvar(obj, *iv);
