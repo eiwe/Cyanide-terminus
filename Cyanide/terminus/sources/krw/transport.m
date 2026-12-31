@@ -672,7 +672,11 @@ static BOOL KRWDirectLoadClonedModel(
                             NSString *s = [v description];
                             value = s.length > 120 ? [s substringToIndex:120] : s;
                         } else if ([v isKindOfClass:NSArray.class]) {
-                            value = [NSString stringWithFormat:@"array(%lu) first=%@",
+                            // %s for the class name (const char *) -- same
+                            // PAC-fail as the <%@> branch (Cyanide-135752:
+                            // crash disasm bl object_getClassName; bl
+                            // stringWithFormat:array(%lu) first=%@).
+                            value = [NSString stringWithFormat:@"array(%lu) first=%s",
                                 (unsigned long)[(NSArray *)v count],
                                 object_getClassName([(NSArray *)v firstObject])];
                         } else if ([v isKindOfClass:NSDictionary.class]) {
