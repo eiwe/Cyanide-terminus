@@ -940,9 +940,15 @@ static BOOL KRWDirectLoadClonedModel(
     uint64_t foundHandle = 0;
     NSUInteger sweepTries = 0;
     BOOL sweepAborted = NO;
-    // Once per transport: the hint method also fires from the per-load
-    // hook, and a 4096-attempt sweep per load would be 160 sweeps.
-    if (!_hintSweepDone) {
+    // Once per transport, and only with the trace live: the hint method
+    // also fires from the per-load hook, and panic #12 proved the
+    // carrier-prep firing runs the sweep SILENTLY (begin sets the trace
+    // after carrier prep) -- 4096 probes against a nearly-empty driver,
+    // stretching the load sequence into the freeze window (settled line
+    // never appeared; the +29 s family-B bomb took pc 0x8d1381c in the
+    // ANE kext teardown, x8 = 0xb887368). Sweep at rehint instead: the
+    // trace is live there and all carrier-prep programs exist.
+    if (!_hintSweepDone && self.trace) {
     _hintSweepDone = YES;
     for (uint64_t cand = 1; cand <= kHintSweepMax; ++cand) {
         if ((cand & 0x3F) == 0 &&
@@ -951,6 +957,10 @@ static BOOL KRWDirectLoadClonedModel(
             break;
         }
         ++sweepTries;
+        if ((cand & 0x1FF) == 0 && self.trace) {
+            self.trace([NSString stringWithFormat:@"KRW SWEEP ... probe=%#llx",
+                (unsigned long long)cand]);
+        }
         plantCandidate(cand);
         NSError *sweepError = nil;
         @try {
