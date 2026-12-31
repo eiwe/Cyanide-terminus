@@ -659,59 +659,32 @@ static BOOL KRWDirectLoadClonedModel(
         if (self.trace) self.trace(@"KRW HINT no selector");
         return;
     }
-    // Recon: the ANEClientHints class surface, if the framework has it.
-    Class hintsClass = NSClassFromString(@"ANEClientHints");
-    if (hintsClass) {
-        Method *methods = class_copyMethodList(hintsClass, NULL);
-        NSMutableArray<NSString *> *names = [NSMutableArray array];
-        if (methods) {
-            for (Method *m = methods; *m; ++m) {
-                [names addObject:NSStringFromSelector(method_getName(*m))];
-            }
-            free(methods);
-        }
-        [names sortUsingSelector:@selector(compare:)];
-        if (self.trace) {
-            self.trace([NSString stringWithFormat:@"KRW HINT ANEClientHints: %@",
-                [names componentsJoinedByString:@","]]);
-        }
-    } else if (self.trace) {
-        self.trace(@"KRW HINT ANEClientHints: <absent>");
-    }
-    // Candidates, best effort: an ANEClientHints instance KVC-filled from
-    // the kext key strings first, then a plain dictionary. The kext logs
-    // "skip hint, no value for kANEHintClientProgramHandle or
-    // kANEHintClientModelAssetPath" -- those are the container keys.
-    NSMutableArray *hints = [NSMutableArray array];
-    if (hintsClass) {
-        id h = [[hintsClass alloc] init];
-        for (NSString *key in @[@"programHandle", @"ANEClientProgramHandle"]) {
-            @try { [h setValue:@(handle) forKey:key]; }
-            @catch (__unused NSException *e) {}
-        }
-        for (NSString *key in @[@"modelAssetPath", @"ANEClientModelAssetPath"]) {
-            @try { [h setValue:path forKey:key]; }
-            @catch (__unused NSException *e) {}
-        }
-        for (NSString *key in @[@"type", @"hintType", @"sessionType",
-                                 @"status", @"sessionStatus"]) {
-            @try { [h setValue:@(0) forKey:key]; }
-            @catch (__unused NSException *e) {}
-        }
-        [hints addObject:h];
-    }
-    [hints addObject:@{@"ANEClientProgramHandle": @(handle),
-                       @"ANEClientModelAssetPath": path ?: @""}];
+    // beta24's trace: a plain NSDictionary as hint: threw
+    // -[__NSDictionaryI isEqualToString:] -- the hint parameter is the
+    // hint NAME (a string: ANEHintClientSessionStart & co., the kext's
+    // hint-type strings), and the ANEClientProgramHandle / ANEClientModelAssetPath
+    // values ride in options: (the kext's "skip hint, no value for ..."
+    // message names the options keys). ANEClientHints itself is a kext-side
+    // class -- absent app-side (beta24's dump found no such class).
+    NSDictionary *hintOptions = @{
+        @"ANEClientProgramHandle": @(handle),
+        @"ANEClientModelAssetPath": path ?: @"",
+    };
+    NSArray<NSArray *> *hints = @[
+        @[@"ANEHintClientSessionStart", hintOptions],
+        @[@"ANEHintClientSessionStart", @{}],
+        @[@"ANEHintClientSessionInProgress", hintOptions],
+    ];
     for (NSUInteger i = 0; i < hints.count; ++i) {
+        NSString *hintName = hints[i][0];
+        NSDictionary *opts = hints[i][1];
         NSError *hintError = nil;
         NSString *tag = [NSString stringWithFormat:@"KRW HINT try%lu (%@)",
-            (unsigned long)i,
-            [hints[i] isKindOfClass:[NSDictionary class]] ? @"dict"
-                                                          : @"ANEClientHints"];
+            (unsigned long)i, hintName];
         if (self.trace) self.trace([tag stringByAppendingString:@" start"]);
         @try {
             ((void (*)(id, SEL, id, id, id, void *, void *))objc_msgSend)(
-                _client, sel, model, hints[i], nil, NULL, &hintError);
+                _client, sel, model, hintName, opts, NULL, NULL, &hintError);
             if (self.trace) {
                 self.trace([NSString stringWithFormat:@"%@ done error=%@",
                     tag, hintError ? hintError.localizedDescription
