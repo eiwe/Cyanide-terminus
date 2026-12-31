@@ -656,7 +656,12 @@ static BOOL KRWDirectLoadClonedModel(
             for (Ivar *iv = ivars; *iv; ++iv) {
                 NSString *name = [NSString stringWithUTF8String:ivar_getName(*iv)];
                 const char *te = ivar_getTypeEncoding(*iv);
-                NSString *type = [NSString stringWithUTF8String:te];
+                // Display copy: C++ ivars (std::unordered_map et al) carry
+                // hundreds-of-char type encodings that overflow the 2560 B
+                // log line (beta40: the program section was truncated away).
+                char teShow[48];
+                strlcpy(teShow, te, sizeof teShow);
+                NSString *type = [NSString stringWithUTF8String:teShow];
                 NSString *value = @"?";
                 // object_getIvar on a SCALAR ivar reinterprets the raw bits
                 // as id -> isKindOfClass: -> objc_msgSend on garbage ->
@@ -675,24 +680,24 @@ static BOOL KRWDirectLoadClonedModel(
                     char buf[96];
                     if (!strcmp(te, "c") || !strcmp(te, "B")) {
                         char ch; memcpy(&ch, base + off, 1);
-                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%d", te, (long)off, ch);
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%d", teShow, (long)off, ch);
                     } else if (!strcmp(te, "C") || !strcmp(te, "s") || !strcmp(te, "S")) {
                         long long v; unsigned long long uv;
                         if (te[0] == 'C' || te[0] == 'S') { uv = 0; memcpy(&uv, base + off, 2); v = (long long)uv; }
                         else { v = 0; memcpy(&v, base + off, 2); }
-                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%lld", te, (long)off, v);
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%lld", teShow, (long)off, v);
                     } else if (!strcmp(te, "i") || !strcmp(te, "I")) {
                         long long v = 0; unsigned long long uv = 0;
                         if (te[0] == 'I') { memcpy(&uv, base + off, 4); v = (long long)uv; }
                         else { memcpy(&v, base + off, 4); }
-                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%lld", te, (long)off, v);
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%lld", teShow, (long)off, v);
                     } else if (!strcmp(te, "q") || !strcmp(te, "Q")) {
                         long long v = 0; unsigned long long uv = 0;
                         if (te[0] == 'Q') { memcpy(&uv, base + off, 8); v = (long long)uv; }
                         else { memcpy(&v, base + off, 8); }
-                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%llu", te, (long)off, v);
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld=%llu", teShow, (long)off, v);
                     } else {
-                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld", te, (long)off);
+                        snprintf(buf, sizeof buf, "scalar(%s)@+%ld", teShow, (long)off);
                     }
                     value = [NSString stringWithUTF8String:buf];
                 } else if (obj) {
@@ -867,22 +872,28 @@ static BOOL KRWDirectLoadClonedModel(
     // the ivars; NSObject's init returns self) so the dispatch lands on a
     // real carrier.
     if (programIvar) {
-        Class programClass = NSClassFromString(@"_ANEProgramForEvaluation");
-        id program = programClass ? [[programClass alloc] init] : nil;
+        // beta41: the LOAD already sets model.program to a real
+        // _ANEProgramForEvaluation (the beta40 dump section had real values);
+        // alloc/init returned nil (no plant-program trace). Plant the handle
+        // on the EXISTING program; only alloc a fresh one as a fallback.
+        id program = object_getIvar(model, programIvar);
+        if (!program) {
+            Class programClass = NSClassFromString(@"_ANEProgramForEvaluation");
+            program = programClass ? [[programClass alloc] init] : nil;
+        }
         if (program) {
-            object_setIvar(model, programIvar, program);
-            // beta40: with a real _ANEProgramForEvaluation planted the error
-            // is code 10 again -- but now it comes from the PROGRAM's own
-            // processSessionHint:, which checks the program's handle (fresh:
-            // 0 -> "invalid model"). Plant the program's handle too.
-            Ivar progHandleIvar = class_getInstanceVariable(programClass,
+            Ivar progHandleIvar = class_getInstanceVariable(object_getClass(program),
                                                             "_programHandle");
             if (progHandleIvar) {
                 object_setIvar(program, progHandleIvar,
                     (__bridge id)(void *)(uintptr_t)hintHandle);
             }
+            if (!object_getIvar(model, programIvar)) {
+                object_setIvar(model, programIvar, program);
+            }
             if (self.trace) {
-                self.trace([NSString stringWithFormat:@"KRW HINT plant program handle=%@",
+                self.trace([NSString stringWithFormat:@"KRW HINT plant program=%@ handle=%@",
+                    [NSString stringWithUTF8String:class_getName(object_getClass(program))],
                     progHandleIvar ? @"ok" : @"??"]);
             }
         }
