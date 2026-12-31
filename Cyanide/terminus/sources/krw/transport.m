@@ -637,11 +637,20 @@ static BOOL KRWDirectLoadClonedModel(
     // tears them down on idle). Dump the ivars + their object descriptions
     // at the ObjC level: no kernel walk needed to find the handle.
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    for (NSString *label in @[@"_ANEClient", @"_ANEModel"]) {
+    for (NSString *label in @[@"_ANEClient", @"_ANEModel", @"_ANEProgramForEvaluation"]) {
         Class cls = NSClassFromString(label);
         if (!cls) { [parts addObject:[NSString stringWithFormat:@"%@ <absent>", label]]; continue; }
         Ivar *ivars = class_copyIvarList(cls, NULL);
-        id obj = [label isEqualToString:@"_ANEClient"] ? (id)_client : _lastPingedModel;
+        id obj;
+        if ([label isEqualToString:@"_ANEClient"]) {
+            obj = (id)_client;
+        } else if ([label isEqualToString:@"_ANEProgramForEvaluation"]) {
+            Ivar pIvar = class_getInstanceVariable(object_getClass(_lastPingedModel),
+                                                   "_program");
+            obj = pIvar ? object_getIvar(_lastPingedModel, pIvar) : nil;
+        } else {
+            obj = _lastPingedModel;
+        }
         NSMutableArray<NSString *> *lines = [NSMutableArray array];
         if (ivars) {
             for (Ivar *iv = ivars; *iv; ++iv) {
@@ -862,6 +871,20 @@ static BOOL KRWDirectLoadClonedModel(
         id program = programClass ? [[programClass alloc] init] : nil;
         if (program) {
             object_setIvar(model, programIvar, program);
+            // beta40: with a real _ANEProgramForEvaluation planted the error
+            // is code 10 again -- but now it comes from the PROGRAM's own
+            // processSessionHint:, which checks the program's handle (fresh:
+            // 0 -> "invalid model"). Plant the program's handle too.
+            Ivar progHandleIvar = class_getInstanceVariable(programClass,
+                                                            "_programHandle");
+            if (progHandleIvar) {
+                object_setIvar(program, progHandleIvar,
+                    (__bridge id)(void *)(uintptr_t)hintHandle);
+            }
+            if (self.trace) {
+                self.trace([NSString stringWithFormat:@"KRW HINT plant program handle=%@",
+                    progHandleIvar ? @"ok" : @"??"]);
+            }
         }
     }
     if (self.trace) {
