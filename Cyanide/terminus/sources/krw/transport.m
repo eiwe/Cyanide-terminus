@@ -794,7 +794,7 @@ static BOOL KRWDirectLoadClonedModel(
     Ivar handleIvar = class_getInstanceVariable(object_getClass(model),
                                                 "_programHandle");
     if (handleIvar) {
-        object_setIvar(model, handleIvar, (id)(uintptr_t)hintHandle);
+        object_setIvar(model, handleIvar, (id)(void *)(uintptr_t)hintHandle);
         if (self.trace) {
             self.trace([NSString stringWithFormat:@"KRW HINT plant handle=%#llx ivar=ok",
                 (unsigned long long)hintHandle]);
