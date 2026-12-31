@@ -51,6 +51,16 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 // programs instead of unloading them. unloadTrace reports every unload
 // decision to the chain log.
 @property(nonatomic, assign) volatile BOOL suppressUnloads;
+// Generic one-line trace (chain log): the hint/ping/ticket lifecycle lines
+// ride this, same emit path as unloadTrace.
+@property(nonatomic, copy, nullable) void (^trace)(NSString *line);
+// Session-hint start for the first loaded program (the driver tracks client
+// sessions -- ANEClientHintsUserClient / kANEHintClientSessionStart -- and
+// the idle teardown of the smeared ANEProgramResource field is
+// session-guardable).
+- (void)sessionHintStartForModel:(id)model handle:(uint64_t)handle
+                       assetPath:(NSString *)path;
+
 @property(nonatomic, copy, nullable) void (^unloadTrace)(
     NSUInteger sequence, NSString *operationName, BOOL suppressed,
     uint64_t handleAfter, NSString *failure);

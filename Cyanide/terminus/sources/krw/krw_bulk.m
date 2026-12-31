@@ -484,6 +484,20 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         .write = KRWSessionWrite,
     };
 
+    // Keep-alive queue created + pre-warmed HERE, before carrier prep and
+    // the first ANE load: panic #16 showed the keep-alive source (armed in
+    // startKeepAlivePing after the freeze load) never fired -- its worker
+    // spawn happens after the pressure is on, so the queue likely never got
+    // a thread. The prewarm block below also proves the worker exists (its
+    // trace line is absent = no worker, present = the queue is alive).
+    if (!_bulk.keepAliveQueue) {
+        _bulk.keepAliveQueue = dispatch_queue_create(
+            "krw.keepalive", DISPATCH_QUEUE_SERIAL);
+        __weak typeof(self) prewarmSelf = self;
+        dispatch_async(_bulk.keepAliveQueue, ^{
+            [prewarmSelf emit:@"KBULK KEEPALIVE prewarm ran"];
+        });
+    }
     // Keep the carrier awake through the socket-setup loads and every later
     // idle gap: the held final mapped store flushes ~38 s after the last
     // carrier load (panic #7: socket-inspect +39 s).
@@ -503,6 +517,13 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
             KRWHex64(handleAfter),
             failure.length
                 ? [NSString stringWithFormat:@" failure=%@", failure] : @"]"]];
+    };
+    // Generic transport trace (hint/ping/ticket lifecycle) on the same emit
+    // path -- panic #16: PING start/done and HINT/TICKET lines tell "never
+    // fired" from "fired and blocked".
+    _transport.trace = ^(NSString *line) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self emit:line];
     };
     // 1 s watchdog: the late store can land between reads; the gap restore
     // keeps the gap safe, the watchdog catches damage within one poll.

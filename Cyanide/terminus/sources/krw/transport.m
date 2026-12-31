@@ -309,6 +309,7 @@ static BOOL KRWDirectLoadClonedModel(
     id _lastPingedModel;
     dispatch_queue_t _cleanupQueue;
     dispatch_queue_t _unloadQueue;
+    BOOL _sessionHintSent;
     NSLock *_loadAdmissionLock;
     NSCondition *_unloadCondition;
     NSUInteger _pendingUnloads;
@@ -566,6 +567,10 @@ static BOOL KRWDirectLoadClonedModel(
     [condition lock];
     ++_pendingUnloads;
     [condition unlock];
+    if (self.trace) {
+        self.trace([NSString stringWithFormat:@"KRW TICKET seq=%lu op=%s armed",
+            (unsigned long)sequence, operationName.UTF8String ?: "?"]);
+    }
 
     // Unobserved callers keep the conservative, device-bounded fallback.
     // A caller that has synchronously observed its exact mapped store may ask
@@ -610,13 +615,99 @@ static BOOL KRWDirectLoadClonedModel(
 
 - (void)keepAlivePing {
     id model = _lastPingedModel;
-    if (!model) return;
+    if (!model) {
+        if (self.trace) self.trace(@"KRW PING start (no model)");
+        return;
+    }
+    if (self.trace) self.trace(@"KRW PING start");
     // programHandle on the model proxy crosses to aned (the unload path
     // reads it through NSSelectorFromString -- a dynamic proxy selector).
+    // Synchronous XPC: if the connection's reply-dispatch worker is dead
+    // this blocks forever -- the trace pair above/below is how the log tells
+    // "never fired" from "fired and blocked" (panic #16 question).
     @try {
         ((uint64_t (*)(id, SEL))objc_msgSend)(model, _handleSelector);
+        if (self.trace) self.trace(@"KRW PING done");
     } @catch (NSException *exception) {
+        if (self.trace) self.trace([NSString stringWithFormat:@"KRW PING EX %@",
+            exception]);
         // The proxy died with its program; the next load replaces it.
+    }
+}
+
+- (void)sessionHintStartForModel:(id)model handle:(uint64_t)handle
+                       assetPath:(NSString *)path {
+    if (_sessionHintSent) return;
+    _sessionHintSent = YES;
+    SEL sel = NSSelectorFromString(
+        @"sessionHintWithModel:hint:options:report:error:");
+    if (![_client respondsToSelector:sel]) {
+        if (self.trace) self.trace(@"KRW HINT no selector");
+        return;
+    }
+    // Recon: the ANEClientHints class surface, if the framework has it.
+    Class hintsClass = NSClassFromString(@"ANEClientHints");
+    if (hintsClass) {
+        Method *methods = class_copyMethodList(hintsClass, NULL);
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        if (methods) {
+            for (Method *m = methods; *m; ++m) {
+                [names addObject:NSStringFromSelector(method_getName(*m))];
+            }
+            free(methods);
+        }
+        [names sortUsingSelector:@selector(compare:)];
+        if (self.trace) {
+            self.trace([NSString stringWithFormat:@"KRW HINT ANEClientHints: %@",
+                [names componentsJoinedByString:@","]]);
+        }
+    } else if (self.trace) {
+        self.trace(@"KRW HINT ANEClientHints: <absent>");
+    }
+    // Candidates, best effort: an ANEClientHints instance KVC-filled from
+    // the kext key strings first, then a plain dictionary. The kext logs
+    // "skip hint, no value for kANEHintClientProgramHandle or
+    // kANEHintClientModelAssetPath" -- those are the container keys.
+    NSMutableArray *hints = [NSMutableArray array];
+    if (hintsClass) {
+        id h = [[hintsClass alloc] init];
+        for (NSString *key in @[@"programHandle", @"ANEClientProgramHandle"]) {
+            @try { [h setValue:@(handle) forKey:key]; }
+            @catch (__unused NSException *e) {}
+        }
+        for (NSString *key in @[@"modelAssetPath", @"ANEClientModelAssetPath"]) {
+            @try { [h setValue:path forKey:key]; }
+            @catch (__unused NSException *e) {}
+        }
+        for (NSString *key in @[@"type", @"hintType", @"sessionType",
+                                 @"status", @"sessionStatus"]) {
+            @try { [h setValue:@(0) forKey:key]; }
+            @catch (__unused NSException *e) {}
+        }
+        [hints addObject:h];
+    }
+    [hints addObject:@{@"ANEClientProgramHandle": @(handle),
+                       @"ANEClientModelAssetPath": path ?: @""}];
+    for (NSUInteger i = 0; i < hints.count; ++i) {
+        NSError *hintError = nil;
+        NSString *tag = [NSString stringWithFormat:@"KRW HINT try%lu (%@)",
+            (unsigned long)i,
+            [hints[i] isKindOfClass:[NSDictionary class]] ? @"dict"
+                                                          : @"ANEClientHints"];
+        if (self.trace) self.trace([tag stringByAppendingString:@" start"]);
+        @try {
+            ((void (*)(id, SEL, id, id, id, void *, void *))objc_msgSend)(
+                _client, sel, model, hints[i], nil, NULL, &hintError);
+            if (self.trace) {
+                self.trace([NSString stringWithFormat:@"%@ done error=%@",
+                    tag, hintError ? hintError.localizedDescription
+                                   : @"nil"]);
+            }
+        } @catch (NSException *e) {
+            if (self.trace) {
+                self.trace([NSString stringWithFormat:@"%@ EX %@", tag, e]);
+            }
+        }
     }
 }
 
@@ -936,6 +1027,10 @@ static BOOL KRWDirectLoadClonedModel(
 
     NSArray *loadObjects = @[packageURL, model, options, data];
     if (programHandle != 0) {
+        // First program to load registers the client session with the
+        // driver (session-guarded teardown -- the ANEProgramResource bomb).
+        [self sessionHintStartForModel:model handle:programHandle
+                             assetPath:packageURL.path];
         result.unloadTicket = [self scheduleUnloadModel:model
             options:options data:data url:packageURL sequence:sequence
             operation:operation];
@@ -1095,6 +1190,9 @@ static BOOL KRWDirectLoadClonedModel(
             }
             NSArray *loadObjects = @[url, model, options, data];
             if (result.programHandle != 0) {
+                [self sessionHintStartForModel:model
+                                         handle:result.programHandle
+                                      assetPath:url.path];
                 result.unloadTicket = [self scheduleUnloadModel:model
                     options:options data:data url:url sequence:_sequence
                     operation:operation];
