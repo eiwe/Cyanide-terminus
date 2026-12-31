@@ -653,15 +653,28 @@ static BOOL KRWDirectLoadClonedModel(
                         id v = object_getIvar(obj, *iv);
                         if (v == nil) {
                             value = @"nil";
-                        } else if ([v isKindOfClass:NSString.class]) {
-                            value = [NSString stringWithFormat:@"%@",
-                                [v description]];
                         } else if ([v isKindOfClass:NSNumber.class]) {
-                            value = [NSString stringWithFormat:@"%@ (0x%llx)",
-                                v, (unsigned long long)[(NSNumber *)v unsignedLongLongValue]];
+                            value = [NSString stringWithFormat:@"0x%llx",
+                                (unsigned long long)[(NSNumber *)v unsignedLongLongValue]];
+                        } else if ([v isKindOfClass:NSString.class]) {
+                            // Bounded: strings are the one safe description.
+                            NSString *s = [v description];
+                            value = s.length > 120 ? [s substringToIndex:120] : s;
+                        } else if ([v isKindOfClass:NSArray.class]) {
+                            value = [NSString stringWithFormat:@"array(%lu) first=%@",
+                                (unsigned long)[(NSArray *)v count],
+                                object_getClassName([(NSArray *)v firstObject])];
+                        } else if ([v isKindOfClass:NSDictionary.class]) {
+                            value = [NSString stringWithFormat:@"dict(%lu) keys=%@",
+                                (unsigned long)[(NSDictionary *)v count],
+                                [[(NSDictionary *)v allKeys] componentsJoinedByString:@","]];
                         } else {
-                            NSString *d = [v description];
-                            value = d.length > 120 ? [d substringToIndex:120] : d;
+                            // Class name ONLY -- beta26/27 died here:
+                            // description on an arbitrary ivar builds the
+                            // full string before truncation (a huge buffer
+                            // ivar -> OOM/hang -> jetsam, no crash report).
+                            value = [NSString stringWithFormat:@"<%@>",
+                                object_getClassName(v)];
                         }
                     } @catch (__unused NSException *e) { value = @"<ex>"; }
                 }
