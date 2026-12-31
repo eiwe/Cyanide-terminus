@@ -791,17 +791,31 @@ static BOOL KRWDirectLoadClonedModel(
     // If the error changes from "invalid model" to anything else, we are
     // past the client-side gate and the kext is the next question.
     uint64_t hintHandle = handle ? handle : 0x1234;
-    Ivar handleIvar = class_getInstanceVariable(object_getClass(model),
-                                                "_programHandle");
+    Class modelClass = object_getClass(model);
+    Ivar handleIvar = class_getInstanceVariable(modelClass, "_programHandle");
+    Ivar stateIvar = class_getInstanceVariable(modelClass, "_state");
+    Ivar programIvar = class_getInstanceVariable(modelClass, "_program");
     if (handleIvar) {
         object_setIvar(model, handleIvar,
             (__bridge id)(void *)(uintptr_t)hintHandle);
-        if (self.trace) {
-            self.trace([NSString stringWithFormat:@"KRW HINT plant handle=%#llx ivar=ok",
-                (unsigned long long)hintHandle]);
-        }
-    } else if (self.trace) {
-        self.trace(@"KRW HINT plant handle=?? no _programHandle ivar");
+    }
+    // beta37: the handle is planted and still code-10 "invalid model" --
+    // the check is _program (nil), _state (5), or the model registry.
+    // Plant _state=2 (loaded) and a fake non-nil _program (the client
+    // itself): the kext takes the handle from options:, not the program
+    // object, so a fake program only has to satisfy the user-side nil
+    // check. If the error changes, bisect; if not, it's the registry.
+    if (stateIvar) {
+        object_setIvar(model, stateIvar,
+            (__bridge id)(void *)(uintptr_t)2);
+    }
+    if (programIvar && _client) {
+        object_setIvar(model, programIvar, _client);
+    }
+    if (self.trace) {
+        self.trace([NSString stringWithFormat:@"KRW HINT plant handle=%#llx state=%@ program=%@",
+            (unsigned long long)hintHandle,
+            stateIvar ? @"ok" : @"??", programIvar ? @"ok" : @"??"]);
     }
     NSDictionary *hintOptions = @{
         @"ANEClientProgramHandle": @(hintHandle),
