@@ -851,8 +851,18 @@ static BOOL KRWDirectLoadClonedModel(
         object_setIvar(model, stateIvar,
             (__bridge id)(void *)(uintptr_t)2);
     }
-    if (programIvar && _client) {
-        object_setIvar(model, programIvar, _client);
+    // beta39: the carrier enumeration says processSessionHint: lives on
+    // _ANEProgramForEvaluation -- sessionHintWithModel: dispatches it to
+    // model.program. beta37's fake was the CLIENT (class _ANEClient ->
+    // unrecognized). Plant a fresh _ANEProgramForEvaluation (alloc zeroes
+    // the ivars; NSObject's init returns self) so the dispatch lands on a
+    // real carrier.
+    if (programIvar) {
+        Class programClass = NSClassFromString(@"_ANEProgramForEvaluation");
+        id program = programClass ? [[programClass alloc] init] : nil;
+        if (program) {
+            object_setIvar(model, programIvar, program);
+        }
     }
     if (self.trace) {
         self.trace([NSString stringWithFormat:@"KRW HINT plant handle=%#llx state=%@ program=%@",
