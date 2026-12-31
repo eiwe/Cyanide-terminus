@@ -568,8 +568,9 @@ static BOOL KRWDirectLoadClonedModel(
     ++_pendingUnloads;
     [condition unlock];
     if (self.trace) {
+        NSString *opName = KRWModelOperationName(operation);
         self.trace([NSString stringWithFormat:@"KRW TICKET seq=%lu op=%s armed",
-            (unsigned long)sequence, operationName.UTF8String ?: "?"]);
+            (unsigned long)sequence, opName.UTF8String ?: "?"]);
     }
 
     // Unobserved callers keep the conservative, device-bounded fallback.
