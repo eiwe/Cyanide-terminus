@@ -60,6 +60,7 @@ typedef struct {
     NSUInteger pointerPollCount;
     NSUInteger valuePollCount;
     uint64_t startTicks;
+    BOOL keepAliveRunning;
 } KRWBulkSessionState;
 
 // One persistent socket carrier. fds contains two app-owned file descriptors.

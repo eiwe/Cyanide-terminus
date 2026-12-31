@@ -28,6 +28,12 @@ static const NSTimeInterval kBulkPointerSettleBudgetSeconds = 1.0;
 // mismatch line catches the flush; repair then restores the entry.
 static const NSTimeInterval kFreezeSettleBudgetSeconds = 42.0;
 static const NSTimeInterval kRetargetSettleBudgetSeconds = 0.5;
+// The ANE carrier idles out roughly 38 s after its last load and flushes a
+// held final mapped store -- a 16-byte carrier structure that smears the bulk
+// cache entry (panics #4-#7, all +34..39 s after the last carrier activity).
+// A keep-alive ping every 15 s on the exact path (synchronous store,
+// transport-locked) keeps the carrier awake so the flush never fires.
+static const NSTimeInterval kKeepAlivePingIntervalSeconds = 15.0;
 static const uint64_t kBulkSessionLimitMilliseconds =
     30ULL * 60ULL * 1000ULL;
 #if !KRW_SETUP_ONLY
@@ -125,6 +131,8 @@ static NSData *BulkHostStatisticsCacheCopy(
                 budget:(NSTimeInterval)budgetSeconds
                    tag:(NSString *)tag
                  error:(NSError **)error;
+- (void)startKeepAlivePing;
+- (void)stopKeepAlivePing;
 - (BOOL)waitForBulkReadDataPointer:(uint64_t)value
                              error:(NSError **)error;
 #if !KRW_SETUP_ONLY
@@ -464,6 +472,11 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         .read = KRWBulkRead,
         .write = KRWSessionWrite,
     };
+
+    // Keep the carrier awake through the socket-setup loads and every later
+    // idle gap: the held final mapped store flushes ~38 s after the last
+    // carrier load (panic #7: socket-inspect +39 s).
+    [self startKeepAlivePing];
     return YES;
 }
 
@@ -605,6 +618,39 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     return [self repairBulkReadPointer:expectedPointer
                                  count:expectedCount
                                  error:error];
+}
+
+// Keeps the ANE carrier awake for the lifetime of the session: a ping every
+// 15 s on the exact path into the reversible scratch cell (synchronous store,
+// transport-locked, serialized against reads). The block owns self; the loop
+// also exits on its own when the session drops (_bulk.active), so a missed
+// stop cannot leak the thread. The first ping lands one interval after start;
+// subsequent pings keep the idle timer from ever reaching ~38 s.
+- (void)startKeepAlivePing {
+    if (_bulk.keepAliveRunning) return;
+    _bulk.keepAliveRunning = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        while (self->_bulk.keepAliveRunning && self->_bulk.active) {
+            usleep((useconds_t)(kKeepAlivePingIntervalSeconds * 1000000));
+            if (!self->_bulk.keepAliveRunning || !self->_bulk.active) break;
+            NSError *pingError = nil;
+            if (![self write64ExactAtAddress:self->_target.scratchBase +
+                    KRWReversibleScratchOffset
+                                       value:0
+                                       error:&pingError]) {
+                [self emit:[NSString stringWithFormat:
+                    @"KBULK KEEPALIVE ping failed: %@",
+                    pingError.localizedDescription ?: @"unknown"]];
+                break;
+            }
+            [self emit:@"KBULK KEEPALIVE ping"];
+        }
+        self->_bulk.keepAliveRunning = NO;
+    });
+}
+
+- (void)stopKeepAlivePing {
+    _bulk.keepAliveRunning = NO;
 }
 
 - (BOOL)waitForBulkReadDataPointer:(uint64_t)value
@@ -1153,6 +1199,7 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
 
 - (BOOL)endBulkReadSessionWithError:(NSError **)error {
     if (!_bulk.active) return YES;
+    [self stopKeepAlivePing];
 
     if (!_bulk.ackReady) {
         // A begin that failed before the acknowledgement cache was ready
