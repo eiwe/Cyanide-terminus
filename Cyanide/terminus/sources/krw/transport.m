@@ -759,6 +759,9 @@ static BOOL KRWDirectLoadClonedModel(
         chain,
         publicClient ? @"yes" : @"absent",
         publicClient && [publicClient instancesRespondToSelector:processSel] ? @"yes" : @"no"]];
+    // class_copyClassList isn't declared in the imported objc headers on
+    // this SDK (beta38 build error); declare it here.
+    extern Class *class_copyClassList(unsigned int *outCount);
     unsigned int clsCount = 0;
     Class *allClasses = class_copyClassList(&clsCount);
     NSMutableArray<NSString *> *carriers = [NSMutableArray array];
