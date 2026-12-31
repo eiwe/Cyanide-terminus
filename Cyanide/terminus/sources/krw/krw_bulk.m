@@ -33,7 +33,10 @@ static const NSTimeInterval kRetargetSettleBudgetSeconds = 0.5;
 // cache entry (panics #4-#7, all +34..39 s after the last carrier activity).
 // A keep-alive ping every 15 s on the exact path (synchronous store,
 // transport-locked) keeps the carrier awake so the flush never fires.
-static const NSTimeInterval kKeepAlivePingIntervalSeconds = 15.0;
+// 5 s, not 15: aned's idle teardown fires ~30 s after the last XPC message;
+// a 5 s ping leaves 6x margin, and the ping is a fire-and-forget send that
+// resets the timer even when the reply starves (panic #13).
+static const NSTimeInterval kKeepAlivePingIntervalSeconds = 5.0;
 // The late carrier store can land any time between reads; the frozen entry
 // makes every third-party host_statistics64(3,>=4) copy from entry+0x18, so
 // damage must be caught within one poll cycle. A dispatch source on a global
@@ -668,14 +671,19 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
 - (void)startKeepAlivePing {
     if (_bulk.keepAliveRunning) return;
     _bulk.keepAliveRunning = YES;
-    // Global user-initiated queue, not main: socket setup runs 20-40 s
-    // synchronously on main (panic #10/#12), so a main-queue ping never
-    // fires during it -- and during/after setup is exactly when aned's idle
-    // timer must be kept alive. The watchdog source proved this queue works
-    // under the held-memory conditions.
+    // Pre-warmed dedicated queue, not main and not the global pool: socket
+    // setup runs 20-40 s synchronously on main (panic #10/#12), and the
+    // global queue's workers deplete under the held-memory conditions
+    // (panic #13: both sources died after the repair tick -- the repair
+    // handler's worker never came back). The queue's worker is spawned here,
+    // before starvation hits, and stays alive for the session.
+    if (!_bulk.keepAliveQueue) {
+        _bulk.keepAliveQueue = dispatch_queue_create(
+            "krw.keepalive", DISPATCH_QUEUE_SERIAL);
+        dispatch_async(_bulk.keepAliveQueue, ^{});  // pre-warm the worker
+    }
     dispatch_source_t source = dispatch_source_create(
-        DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _bulk.keepAliveQueue);
     _bulk.keepAliveSource = source;
     const uint64_t interval =
         (uint64_t)(kKeepAlivePingIntervalSeconds * NSEC_PER_SEC);

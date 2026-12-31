@@ -11,7 +11,12 @@ static const NSUInteger KRWPendingUnloadHighWater = 4;
 static const useconds_t KRWLoadRetryDelayUS = 400 * 1000;
 static const int64_t KRWUnloadDelayNS = 1500 * NSEC_PER_MSEC;
 static const NSTimeInterval KRWLoadAdmissionTimeout = 30.0;
-static const NSTimeInterval KRWCloneLoadTimeout = 60.0;
+// Panic #13: the last ANE load hangs (the connection queue's reply-dispatch
+// worker starves under the held-memory conditions), the transport lock stays
+// held, XPC traffic goes to zero, and aned's ~30 s idle teardown kfree's the
+// smeared resource field. 60 s meant the bomb always won the race; 10 s
+// lets a hung load self-heal and the lock release before the idle window.
+static const NSTimeInterval KRWCloneLoadTimeout = 10.0;
 /*
  * This is the compiler-service envelope used by the native H12 and H13
  * carriers. The compiler output is not used. Compilation makes the service

@@ -62,6 +62,7 @@ typedef struct {
     uint64_t startTicks;
     BOOL keepAliveRunning;
     dispatch_source_t keepAliveSource;
+    dispatch_queue_t keepAliveQueue;
     dispatch_source_t watchdogSource;
     NSUInteger watchdogTicks;
     // Set around observed-write baseline reads: the gap restore must not
