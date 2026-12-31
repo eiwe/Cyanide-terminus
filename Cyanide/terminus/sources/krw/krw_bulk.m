@@ -261,6 +261,21 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
                          code:84 error:error];
     }
 
+    // beta47 instrument A (candidate 1): arm the connection reply hook's
+    // trace at the VERY TOP of begin -- beta47 armed it after the _primitives
+    // switch, and beta47/48 runs 2-3 stalled in the prime/freeze region below
+    // (bombs at carrier-ready +147/+173 s, zero diagnostic lines). Armed
+    // here, every connection reply from the pre-prime restore on lands in the
+    // fsync-durable chain log: a stalled run names the load that hangs, a
+    // settled run yields the full handle sample (a nonzero handle on any
+    // err=53 reply is the answer).
+    __weak typeof(self) replyTraceSelf = self;
+    [_transport setReplyTraceBlock:^(NSString *line) {
+        [replyTraceSelf emit:line];
+    }];
+    [self emit:[NSString stringWithFormat:@"KRW REPLY HOOK %@",
+        [_transport replyHookStatus]]];
+
     // A previous Cyanide process killed mid-session can leave the two
     // host_statistics64 output pointers aimed at its last read target. The
     // next prime would write statistics into that stale address (observed as
@@ -505,20 +520,6 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         .read = KRWBulkRead,
         .write = KRWSessionWrite,
     };
-
-    // beta47 instrument A (candidate 1): arm the connection reply hook's
-    // trace HERE, before the S1 snapshot -- the hook was installed in
-    // startForTarget, and the snapshot's retarget storm generates the
-    // richest reply sample. beta47 armed the trace after S1; the bomb
-    // (panic #16, carrier-ready +~160 s under the storm) killed the app
-    // before S1 finished, so no REPLY line ever landed. Armed first, every
-    // reply line survives the bomb (the chain log is fsync-durable).
-    __weak typeof(self) replyTraceSelf = self;
-    [_transport setReplyTraceBlock:^(NSString *line) {
-        [replyTraceSelf emit:line];
-    }];
-    [self emit:[NSString stringWithFormat:@"KRW REPLY HOOK %@",
-        [_transport replyHookStatus]]];
 
     // beta47 instrument B (S1): the smear-window baseline, right after the
     // primitives switch. S2 lands after rehint; the diff timestamps the
