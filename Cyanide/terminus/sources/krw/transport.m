@@ -823,9 +823,18 @@ static BOOL KRWDirectLoadClonedModel(
             ((void (*)(id, SEL, id, id, id, void *, void *))objc_msgSend)(
                 _client, sel, model, hintName, opts, NULL, &hintError);
             if (self.trace) {
+                // Full NSError: the failureReason/userInfo says WHICH check
+                // rejected the model (handle is planted and still "invalid
+                // model" -- beta35).
+                NSString *detail = hintError
+                    ? [NSString stringWithFormat:@"domain=%@ code=%ld reason=%@ userInfo=%@ localized=%@",
+                        hintError.domain, (long)hintError.code,
+                        hintError.failureReason ?: @"-",
+                        hintError.userInfo ?: @"-",
+                        hintError.localizedDescription]
+                    : @"nil";
                 self.trace([NSString stringWithFormat:@"%@ done error=%@",
-                    tag, hintError ? hintError.localizedDescription
-                                   : @"nil"]);
+                    tag, detail]);
             }
         } @catch (NSException *e) {
             if (self.trace) {
