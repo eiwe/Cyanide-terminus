@@ -1243,7 +1243,7 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
     while (entry && entry != head && procCount < 4096) {
         BOOL anedHere = NO;
         NSUInteger procsNameHits = 0;
-        for (NSUInteger off = 0; off <= 0x80; off += 8) {
+        for (NSUInteger off = 0; off <= 0x400; off += 8) {
             uint64_t word = 0;
             if (![self routeBReadQword:entry + off value:&word]) continue;
             if (word >> 32) continue;  // name fields are zero-extended
@@ -1302,29 +1302,44 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
     [self emit:[NSString stringWithFormat:@"ROUTE-B %@ nameOffHist %@",
         tag, hist.length ? hist : @"(none)"]];
 
-    // 2. task + ANE user client. Primary: the aned proc found by name.
-    //    Fallback: scan every proc (p_task offset may also differ -- the
-    //    scan tolerates that by only following canonical pointers).
+    // 2. task + ANE user client. Release 66: neither p_comm (0x34) nor
+    //    p_task (0x10) holds on 24B156. Full-dump the aned proc's first
+    //    0x400 bytes (the struct map), try task@0x10, then sweep EVERY
+    //    canonical pointer in proc+0..0x400 through the user-client scan.
     uint64_t uc = 0;
     if (anedProc) {
+        [self emit:@"ROUTE-B aned struct dump (qword: value):"];
+        for (NSUInteger off = 0; off <= 0x400; off += 8) {
+            uint64_t word = 0;
+            [self routeBReadQword:anedProc + off value:&word];
+            if (word) {
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B struct +0x%03zx=%@", off, KRWHex64(word)]];
+            }
+        }
         uint64_t task = [self routeBReadStrip:anedProc + kRouteBProcTaskOff];
-        [self emit:[NSString stringWithFormat:@"ROUTE-B %@ task read=%@",
-            tag, KRWHex64(task)]];
         if (RouteBIsKernelVA(task)) {
             uc = [self routeBScanTaskForANEClient:task tag:tag];
-            if (!uc) {
-                // Diagnostic: dump the first kernel pointers the scan saw.
-                for (NSUInteger off = 0; off <= 0x200 && uc == 0; off += 8) {
-                    uint64_t ptr = [self routeBReadStrip:task + off];
-                    if (!RouteBIsKernelVA(ptr)) continue;
-                    uint64_t v0 = 0, v8 = 0, v18 = 0;
-                    [self routeBReadQword:ptr value:&v0];
-                    [self routeBReadQword:ptr + 8 value:&v8];
-                    [self routeBReadQword:ptr + 0x18 value:&v18];
+        }
+        if (!uc) {
+            // Sweep every canonical kernel pointer in the proc struct.
+            NSUInteger sweepStart = mach_absolute_time();
+            for (NSUInteger off = 0; off <= 0x400 && !uc; off += 8) {
+                uint64_t ptr = [self routeBReadStrip:anedProc + off];
+                if (!RouteBIsKernelVA(ptr)) continue;
+                if (ptr == anedProc) continue;
+                uc = [self routeBScanTaskForANEClient:ptr tag:tag];
+                if (uc) {
                     [self emit:[NSString stringWithFormat:
-                        @"ROUTE-B %@ taskptr +0x%02zx=%@ v0=%@ v8=%@ v18=%@",
-                        tag, off, KRWHex64(ptr), KRWHex64(v0),
-                        KRWHex64(v8), KRWHex64(v18)]];
+                        @"ROUTE-B task-found via anedProc+0x%03zx=%@",
+                        off, KRWHex64(ptr)]];
+                    break;
+                }
+                if (BulkElapsedMilliseconds(sweepStart) > 15000) {
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B task-sweep budget exhausted at +0x%03zx",
+                        off]];
+                    break;
                 }
             }
         }
