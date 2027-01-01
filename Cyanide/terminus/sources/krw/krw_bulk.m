@@ -1260,7 +1260,7 @@ typedef struct {
 - (uint64_t)routeBDFS:(uint64_t)obj depth:(NSUInteger)depth
              visited:(RouteBVisited *)vis budget:(uint64_t)budgetStart
                  tag:(NSString *)tag {
-    if (!RouteBPointerPlausible(obj) || depth > 3) return 0;
+    if (!RouteBPointerPlausible(obj) || depth > 4) return 0;
     for (NSUInteger i = 0; i < vis->count; i += 1)
         if (vis->objs[i] == obj) return 0;
     if (vis->count >= vis->cap) return 0;
@@ -1309,7 +1309,7 @@ typedef struct {
             }
         }
     }
-    if (depth >= 3) return 0;
+    if (depth >= 4) return 0;
     if ((depth & 63) == 0 &&
         BulkElapsedMilliseconds(budgetStart) > 15000) {
         [self emit:[NSString stringWithFormat:
@@ -1317,7 +1317,7 @@ typedef struct {
             tag, (unsigned long)vis->count]];
         return 0;
     }
-    NSUInteger win = depth == 0 ? 0x400 : 0x80;
+    NSUInteger win = depth == 0 ? 0x400 : 0x100;
     for (NSUInteger off = 0; off <= win; off += 8) {
         uint64_t child = [self routeBReadStrip:obj + off];
         uint64_t hit = [self routeBDFS:child depth:depth + 1
@@ -1686,10 +1686,38 @@ typedef struct {
         }
     }
     if (anedProc && !uc) {
+        // Runtime MetaClass recon: ANEClientHintsUserClient::gMetaClass
+        // lives at link 0xb7cc5e8 (symbols.json). Dump the MetaClass it
+        // points at to validate the isa->+0x8->class-name convention and
+        // capture the real MetaClass address for the walk.
+        uint64_t mcSlot = self.slide + 0xb7cc5e8;
+        uint64_t mc = [self routeBReadStrip:mcSlot];
+        [self emit:[NSString stringWithFormat:@"ROUTE-B %@ MetaClass slot=%@ mc=%@",
+            tag, KRWHex64(mcSlot), KRWHex64(mc)]];
+        if (RouteBPointerPlausible(mc)) {
+            for (NSUInteger off = 0; off <= 0x40; off += 8) {
+                uint64_t word = 0;
+                [self routeBReadQword:mc + off value:&word];
+                [self emit:[NSString stringWithFormat:@"ROUTE-B %@ mc +0x%02zx=%@",
+                    tag, off, KRWHex64(word)]];
+            }
+            uint64_t namePtr = [self routeBReadStrip:mc + 0x8];
+            if (RouteBPointerPlausible(namePtr)) {
+                uint64_t n0 = 0, n1 = 0;
+                [self routeBReadQword:namePtr value:&n0];
+                [self routeBReadQword:namePtr + 8 value:&n1];
+                char name[17];
+                memcpy(name, &n0, 8);
+                memcpy(name + 8, &n1, 8);
+                name[16] = 0;
+                [self emit:[NSString stringWithFormat:@"ROUTE-B %@ mc name='%s'",
+                    tag, name]];
+            }
+        }
         RouteBVisited vis;
-        vis.objs = malloc(sizeof(uint64_t) * 4096);
+        vis.objs = malloc(sizeof(uint64_t) * 8192);
         vis.count = 0;
-        vis.cap = vis.objs ? 4096 : 0;
+        vis.cap = vis.objs ? 8192 : 0;
         uint64_t dfsStart = mach_absolute_time();
         uc = [self routeBDFS:anedProc depth:0 visited:&vis
                       budget:dfsStart tag:tag];
@@ -1709,7 +1737,7 @@ typedef struct {
                 [self routeBReadStrip:entry + kRouteBProcTaskOff];
             if (RouteBPointerPlausible(task)) {
                 scanned += 1;
-                uc = [self routeBScanTaskForANEClient:task tag:tag verbose:(scanned <= 3)];
+                uc = [self routeBScanTaskForANEClient:task tag:tag verbose:(scanned <= 20)];
                 if (uc) {
                     [self emit:[NSString stringWithFormat:
                         @"ROUTE-B %@ fallback HIT proc=%@ (scanned %lu)",
