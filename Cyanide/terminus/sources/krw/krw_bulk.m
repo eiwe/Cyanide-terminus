@@ -1360,7 +1360,10 @@ typedef struct {
     }
     for (NSUInteger off = 0; off <= 0x200; off += 8) {
         uint64_t ptr = [self routeBReadStrip:task + off];
+        // Law-6: only chase candidates inside the task's own 64 MB slab
+        // region -- cross-region pointers led to the 172525 stall.
         if (!RouteBPointerPlausible(ptr)) continue;
+        if ((ptr >> 26) != (task >> 26)) continue;
         uint64_t v0 = 0, v18 = 0;
         [self routeBReadQword:ptr value:&v0];
         [self routeBReadQword:ptr + 0x18 value:&v18];
@@ -1653,6 +1656,55 @@ typedef struct {
     [self emit:[NSString stringWithFormat:@"ROUTE-B %@ nameOffHist %@",
         tag, hist.length ? hist : @"(none)"]];
 
+    // beta78: heap-band scan. Depth-4 DFS from anedProc visited 1312
+    // objects with zero ANE vptrs/names -- the uc/hints objects are not
+    // linked into the proc graph within reach. Scan the heap band around
+    // anedProc (+-8 MB, ~0.7 us/read) for the three vtable qwords
+    // (ANEClientHintsUserClient 0x80241f8, ANEClientHints 0x8023c08,
+    // OSValueObject<ANEProgramResource*> 0x801f318; link VAs, +slide at
+    // runtime, PAC-signed in memory -- compare the stripped value).
+    if (anedProc && !uc) {
+        uint64_t scanStart = mach_absolute_time();
+        const uint64_t vts[3] = { 0x80241f8, 0x8023c08, 0x801f318 };
+        const int64_t span = 8LL << 20;
+        uint64_t center = anedProc & ~0x1fffffULL;
+        NSUInteger scanned = 0, hits = 0;
+        BOOL budgetDone = NO;
+        for (int64_t off = -span; off <= span && !budgetDone; off += 8) {
+            uint64_t addr = center + (uint64_t)off;
+            uint64_t word = 0;
+            if (![self routeBReadQword:addr value:&word]) continue;
+            scanned += 1;
+            if ((scanned & 0xffff) == 0 &&
+                BulkElapsedMilliseconds(scanStart) > 6000) {
+                budgetDone = YES;
+                break;
+            }
+            uint64_t s = RouteBStripPAC(word);
+            for (int vi = 0; vi < 3; vi += 1) {
+                if (s == self.slide + vts[vi]) {
+                    hits += 1;
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ HEAP-VT vtable#%d at %@ (proc%+ld)",
+                        tag, vi, KRWHex64(addr), (long)off]];
+                    for (int64_t c = -0x40; c <= 0x80; c += 8) {
+                        uint64_t cw = 0;
+                        [self routeBReadQword:addr + (uint64_t)c value:&cw];
+                        if (cw)
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ heap %@%+ld=%@", tag,
+                                KRWHex64(addr), (long)c, KRWHex64(cw)]];
+                    }
+                    if (!uc) uc = addr;   // vptr lives at object+0
+                    if (hits >= 12) break;
+                }
+            }
+        }
+        [self emit:[NSString stringWithFormat:
+            @"ROUTE-B %@ heap-scan done scanned=%lu hits=%lu uc=%@%s",
+            tag, (unsigned long)scanned, (unsigned long)hits,
+            uc ? KRWHex64(uc) : @"(none)", budgetDone ? " BUDGET" : ""]];
+    }
     // 2. task + ANE user client. Release 66: neither p_comm (0x34) nor
     //    p_task (0x10) holds on 24B156. Full-dump the aned proc's first
     //    0x400 bytes (the struct map), try task@0x10, then sweep EVERY
@@ -1736,55 +1788,6 @@ typedef struct {
             tag, (unsigned long)vis.count,
             uc ? KRWHex64(uc) : @"(none)"]];
         free(vis.objs);
-    }
-    // beta78: heap-band scan. Depth-4 DFS from anedProc visited 1312
-    // objects with zero ANE vptrs/names -- the uc/hints objects are not
-    // linked into the proc graph within reach. Scan the heap band around
-    // anedProc (+-8 MB, ~0.7 us/read) for the three vtable qwords
-    // (ANEClientHintsUserClient 0x80241f8, ANEClientHints 0x8023c08,
-    // OSValueObject<ANEProgramResource*> 0x801f318; link VAs, +slide at
-    // runtime, PAC-signed in memory -- compare the stripped value).
-    if (anedProc && !uc) {
-        uint64_t scanStart = mach_absolute_time();
-        const uint64_t vts[3] = { 0x80241f8, 0x8023c08, 0x801f318 };
-        const int64_t span = 8LL << 20;
-        uint64_t center = anedProc & ~0x1fffffULL;
-        NSUInteger scanned = 0, hits = 0;
-        BOOL budgetDone = NO;
-        for (int64_t off = -span; off <= span && !budgetDone; off += 8) {
-            uint64_t addr = center + (uint64_t)off;
-            uint64_t word = 0;
-            if (![self routeBReadQword:addr value:&word]) continue;
-            scanned += 1;
-            if ((scanned & 0xffff) == 0 &&
-                BulkElapsedMilliseconds(scanStart) > 6000) {
-                budgetDone = YES;
-                break;
-            }
-            uint64_t s = RouteBStripPAC(word);
-            for (int vi = 0; vi < 3; vi += 1) {
-                if (s == self.slide + vts[vi]) {
-                    hits += 1;
-                    [self emit:[NSString stringWithFormat:
-                        @"ROUTE-B %@ HEAP-VT vtable#%d at %@ (proc%+ld)",
-                        tag, vi, KRWHex64(addr), (long)off]];
-                    for (int64_t c = -0x40; c <= 0x80; c += 8) {
-                        uint64_t cw = 0;
-                        [self routeBReadQword:addr + (uint64_t)c value:&cw];
-                        if (cw)
-                            [self emit:[NSString stringWithFormat:
-                                @"ROUTE-B %@ heap %@%+ld=%@", tag,
-                                KRWHex64(addr), (long)c, KRWHex64(cw)]];
-                    }
-                    if (hits >= 12) break;
-                }
-            }
-        }
-        [self emit:[NSString stringWithFormat:
-            @"ROUTE-B %@ heap-scan done scanned=%lu hits=%lu%s",
-            tag, (unsigned long)scanned, (unsigned long)hits,
-            budgetDone ? " BUDGET" : ""]];
-        if (hits) uc = center;  // marker; the walk below uses the hit addr
     }
     if (!uc) {
         [self emit:[NSString stringWithFormat:
