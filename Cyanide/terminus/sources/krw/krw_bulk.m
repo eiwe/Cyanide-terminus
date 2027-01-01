@@ -4,9 +4,14 @@
 #import <mach/mach.h>
 #import <mach/mach_host.h>
 #import <mach/mach_time.h>
-#import <libproc.h>
 #import <string.h>
 #import <unistd.h>
+
+// libproc.h is not on this target's header search path; proc_listallpids
+// and proc_pidpath are plain sysctl wrappers, so declare them directly.
+// PROC_PIDPATHINFO_MAXSIZE == 4 * MAXPATHLEN == 4096.
+extern int proc_listallpids(void *buffer, int buffersize);
+extern int proc_pidpath(int pid, void *buffer, unsigned int buffersize);
 
 static NSString *const KRWBulkErrorDomain = @"com.0xjohnny.krw";
 static const uint64_t kBulkPageSize = 0x4000ULL;
@@ -1282,7 +1287,7 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
             pid_t *pids = malloc(sizeof(pid_t) * (size_t)count);
             int got = pids ? proc_listallpids(pids, sizeof(pid_t) * (size_t)count) : 0;
             for (int i = 0; i < got; i += 1) {
-                char path[PROC_PIDPATHINFO_MAXSIZE];
+                char path[4096];
                 if (proc_pidpath(pids[i], path, sizeof(path)) <= 0) continue;
                 if (strstr(path, "ane")) {
                     [anedPids addObject:@(pids[i])];
