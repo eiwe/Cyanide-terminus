@@ -1201,10 +1201,12 @@ static BOOL RouteBPointerPlausible(uint64_t value) {
     return band >= 0xfd00 && band <= 0xfeff;
 }
 
-static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
-    /* beta70: stored vptrs are PAC-signed (e.g. 0xe1f77e29de000f00), so
-       strip the PAC before comparing against the link VA. */
-    return RouteBStripPAC(storedVptr) == expected;
+static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
+                            uint64_t slide) {
+    /* beta70: stored vptrs are PAC-signed, so strip the PAC; beta72: the
+       constants are LINK VAs, but stored vptrs are RUNTIME VAs -- add the
+       slide. */
+    return RouteBStripPAC(storedVptr) == slide + expectedLinkVA;
 }
 
 - (BOOL)routeBReadQword:(uint64_t)address value:(uint64_t *)out {
@@ -1252,6 +1254,7 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
     // first words to nail the vptr encoding (link VA vs slide-relative
     // vs MetaClass+0x10 convention).
     NSUInteger candDumped = 0;
+    NSUInteger nameDumped = 0;
     if (verbose) {
         for (NSUInteger off = 0; off <= 0x40; off += 8) {
             uint64_t word = 0;
@@ -1272,14 +1275,50 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
             [self emit:[NSString stringWithFormat:@"ROUTE-B %@ task cand +0x%03zx=%@ v0=%@ v18=%@",
                 tag, off, KRWHex64(ptr), KRWHex64(v0), KRWHex64(v18)]];
         }
-        if (RouteBVtableHit(v0, kRouteBVtableHintsUC) ||
-            RouteBVtableHit(v0, kRouteBVtableHints) ||
-            RouteBVtableHit(v18, kRouteBVtableHintsUC) ||
-            RouteBVtableHit(v18, kRouteBVtableHints)) {
+        if (RouteBVtableHit(v0, kRouteBVtableHintsUC, self.slide) ||
+            RouteBVtableHit(v0, kRouteBVtableHints, self.slide) ||
+            RouteBVtableHit(v18, kRouteBVtableHintsUC, self.slide) ||
+            RouteBVtableHit(v18, kRouteBVtableHints, self.slide)) {
             [self emit:[NSString stringWithFormat:
                 @"ROUTE-B %@ task-scan HIT task=%@ off=0x%02zx uc=%@",
                 tag, KRWHex64(task), off, KRWHex64(ptr)]];
             return ptr;
+        }
+        // beta73: isa-chain class-name verification. The object's first
+        // word is a PAC-signed pointer to its OSMetaClass; MetaClass+0x8
+        // is the class-name C string. symbols.json confirms the ANE
+        // vtables/MetaClasses exist on 24B156 (ANEClientHints
+        // 0x8023c08, ANEClientHintsUserClient 0x80241f8,
+        // gMetaClass instances at 0xb7cc5xx). Any class whose name
+        // starts with "ANE" is a hit.
+        uint64_t isa = RouteBStripPAC(v0);
+        if (RouteBPointerPlausible(isa)) {
+            uint64_t namePtr = [self routeBReadStrip:isa + 0x8];
+            if (RouteBPointerPlausible(namePtr)) {
+                uint64_t w0 = 0, w1 = 0;
+                [self routeBReadQword:namePtr value:&w0];
+                [self routeBReadQword:namePtr + 8 value:&w1];
+                char name[17];
+                memcpy(name, &w0, 8);
+                memcpy(name + 8, &w1, 8);
+                name[16] = 0;
+                BOOL printable = YES;
+                for (int i = 0; i < 16 && name[i]; i += 1) {
+                    if (name[i] < 0x20 || name[i] > 0x7e) { printable = NO; break; }
+                }
+                if (printable && name[0] && verbose && nameDumped < 600) {
+                    nameDumped += 1;
+                    [self emit:[NSString stringWithFormat:@"ROUTE-B %@ task name +0x%03zx=%@ isa=%@ '%s'",
+                        tag, off, KRWHex64(ptr), KRWHex64(isa), name]];
+                }
+                if (printable && ((uint32_t)w0 & 0x00ffffffu) == 0x00454e41u) {
+                    // little-endian "ANE"
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ task-scan HIT task=%@ off=0x%02zx uc=%@ class='%s'",
+                        tag, KRWHex64(task), off, KRWHex64(ptr), name]];
+                    return ptr;
+                }
+            }
         }
     }
     return 0;
