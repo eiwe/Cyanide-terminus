@@ -1239,7 +1239,12 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
     [self routeBReadQword:entry + kRouteBProcListOff value:&raw];
     uint64_t next = RouteBStripPAC(raw);
     if (!next || next == entry) return 0;
-    if (!RouteBPointerPlausible(next)) {
+    // Law 5 (panics 123400 + 171810): a band-plausible but UNMAPPED
+    // next pointer (far 0xfffffe15d700f800, band fe15 -- a hole) passed
+    // the plausibility gate, the carrier read hung on it, and the ~26 s
+    // fuse panicked the copyio path. Procs live in one zone slab: the
+    // next pointer must stay in the same 256 MB bucket as the entry.
+    if (!RouteBPointerPlausible(next) || (next >> 28) != (entry >> 28)) {
         [self emit:[NSString stringWithFormat:
             @"ROUTE-B %@ BAIL implausible next raw=%@ at proc=%@",
             tag, KRWHex64(raw), KRWHex64(entry)]];
@@ -1752,7 +1757,7 @@ typedef struct {
             if (![self routeBReadQword:addr value:&word]) continue;
             scanned += 1;
             if ((scanned & 0xffff) == 0 &&
-                BulkElapsedMilliseconds(scanStart) > 10000) {
+                BulkElapsedMilliseconds(scanStart) > 6000) {
                 budgetDone = YES;
                 break;
             }
@@ -1802,7 +1807,7 @@ typedef struct {
             uint64_t next = [self routeBNextProc:entry head:head tag:tag];
             if (!next) break;
             entry = next;
-            if (BulkElapsedMilliseconds(passStart) > 18000) {
+            if (BulkElapsedMilliseconds(passStart) > 8000) {
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ fallback budget exhausted (%lu scanned)",
                     tag, (unsigned long)scanned]];
