@@ -2196,9 +2196,23 @@ typedef struct {
     NSUInteger resOffHit[6] = {0};  // index 5 = "other"
     uint64_t firstBaked = 0;
     NSUInteger firstBakedOff = 0;
+    NSUInteger nodeBails = 0;
     for (uint64_t slot = 0; slot <= mask; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
         if (!node) continue;
+        // beta87 Law-2/4/5 gate (panic 185522: copy_validate 162944 family
+        // -- a torn slot value 0xffffdb52... passed ungated, the carrier
+        // hung on it, and the ~25 s fuse panicked copyio.c:410). Real
+        // nodes are 8-aligned heap/kernel-band pointers.
+        if (!RouteBPointerPlausible(node)) {
+            nodeBails += 1;
+            if (nodeBails <= 16) {
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ BAIL-SLOT slot=%llu node=%@", tag,
+                    (unsigned long long)slot, KRWHex64(node)]];
+            }
+            continue;
+        }
         for (NSUInteger level = 0; level < 2 && node; level += 1) {
             nodeCount += 1;
             uint64_t handle = 0;
@@ -2207,7 +2221,7 @@ typedef struct {
             NSUInteger resOff = 0;
             for (size_t i = 0; i < sizeof(resourceOffsets) / sizeof(resourceOffsets[0]); i += 1) {
                 uint64_t cand = [self routeBReadStrip:node + resourceOffsets[i]];
-                if (!RouteBIsKernelVA(cand)) continue;
+                if (!RouteBPointerPlausible(cand)) continue;
                 uint64_t vptr = 0;
                 [self routeBReadQword:cand value:&vptr];
                 if (RouteBVtableHit(vptr, kRouteBVtableResource, self.slide)) {
@@ -2240,8 +2254,9 @@ typedef struct {
                     firstBakedOff = st.firstBakedOff;
                 }
             }
-            // Collision chain (if any).
+            // Collision chain (if any) -- re-gated (Law 2/4/5).
             node = level == 0 ? [self routeBReadStrip:node + 0x00] : 0;
+            if (node && !RouteBPointerPlausible(node)) node = 0;
         }
         if (nodeCount >= kRouteBMaxNodes) break;
         if (BulkElapsedMilliseconds(passStart) >
@@ -2252,10 +2267,11 @@ typedef struct {
             break;
         }
         if ((nodeCount & 63) == 0 && nodeCount) {
-            [self emit:[NSString stringWithFormat:
-                @"ROUTE-B %@ progress nodes=%lu res=%lu band=%lu rep=%lu",
-                tag, (unsigned long)nodeCount, (unsigned long)resCount,
-                (unsigned long)bandHits, (unsigned long)repairs]];
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ progress nodes=%lu res=%lu band=%lu rep=%lu "
+                "bails=%lu", tag, (unsigned long)nodeCount,
+                (unsigned long)resCount, (unsigned long)bandHits,
+                (unsigned long)repairs, (unsigned long)nodeBails]];
         }
     }
     // beta84: chased resources (window-chase vtable hits) get the same
