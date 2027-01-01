@@ -8873,6 +8873,47 @@ static void settings_run_exploit_with_log_reason(UIViewController *presenter, NS
     [presenter presentViewController:ac animated:YES completion:nil];
 }
 
+// ---- Auto-run (automation) ------------------------------------------------
+// The .autorun file in Documents (pushed over USB by the build/sideload
+// loop) triggers settings_autorun_exploit() at launch: the chain runs
+// without the confirmation alert, and once the session admits, Block
+// Updates is applied -- cy_update_block_set needs live kernel access, the
+// block persists across reboots, and cy_update_block_likely_active()
+// gates re-application.
+
+static void settings_autorun_block_updates(void)
+{
+    if (cy_update_block_likely_active()) {
+        log_user("[AUTORUN] Block Updates already active\n");
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *err = nil;
+        BOOL done = cy_update_block_set(CYUpdateBlockAudience, &err);
+        log_user("[AUTORUN] Block Updates %s err=%s\n",
+                 done ? "ok" : "FAILED", err.UTF8String ?: "-");
+    });
+}
+
+void settings_autorun_exploit(void)
+{
+    log_user("[AUTORUN] start: session_active=%d done=%d\n",
+             kernel_session_active() ? 1 : 0, g_kexploit_done ? 1 : 0);
+    if (g_kexploit_done && kernel_session_active()) {
+        settings_autorun_block_updates();
+        return;
+    }
+    UIViewController *presenter = settings_active_presenter(nil);
+    if (!presenter) {
+        log_user("[AUTORUN] no presenter -- aborting\n");
+        return;
+    }
+    settings_run_exploit_with_log_confirmed(presenter, nil, ^(BOOL ok) {
+        log_user("[AUTORUN] chain finished ok=%d\n", ok ? 1 : 0);
+        settings_autorun_block_updates();
+    });
+}
+
 void settings_ensure_explicit_krw_async(UIViewController *presenter,
                                         NSString *toolName,
                                         void (^completion)(BOOL ready))

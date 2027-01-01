@@ -62,6 +62,10 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
 
 void settings_park_krw_filter_for_background(void);
 void settings_detach_krw_for_background(void);
+// Auto-run (automation): the .autorun file in Documents drives the chain
+// at launch without the confirmation alert; Block Updates follows once the
+// session admits.
+void settings_autorun_exploit(void);
 // True once no live feature requires the application-owned session.
 BOOL settings_krw_idle_detach_allowed(void);
 

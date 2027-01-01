@@ -220,16 +220,19 @@ def check_sources_and_profile():
         assert "gKernelUsesMTE" in body, name
         assert "KRWDuoRemoteCallTarget" not in body, f"{name} still keys MTE on target enum"
 
-    # Issue #107: proven deterministic panic pair is not Experimental-admitted.
+    # Issue #107: the panic pair was held out of Experimental admission
+    # until the subtype-5 bulk copyout path was fixed. Release 62 flips it:
+    # SuperHKA 9b0a0ab (non-MTE classification) + d7a3307 (composed
+    # zero+max write path + settle/repair) are in the build.
     p = json.loads((PROFILES / "ipad14,3-24b156.json").read_text())
-    assert p["terminus_plan"]["plan_supported"] is False
+    assert p["terminus_plan"]["plan_supported"] is True
     manifest = (KRW / "kernel_manifest.h").read_text()
     row = next(l for l in manifest.splitlines() if '"ipad14,3-24B156"' in l)
     import re
     m = re.search(r'", (\d+), (\d+), (\d+), (\d+) \}', row)
     assert m, row
     # subtype, imported, plan, supported
-    assert int(m.group(3)) == 2, row
+    assert int(m.group(3)) == 1, row
 
 
 def main():

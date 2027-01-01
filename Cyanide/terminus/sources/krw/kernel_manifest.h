@@ -147,7 +147,7 @@ static const KRWKernelManifestEntry kKRWKernelManifest[] = {
     { "ipad14,3-24A446", "iPad14,3", "24A446", "9bb7bb122e30182d6339e1078d0ebe5a98ac9d1b755e93e8704e868c0d449e5a", 5, 0, 1, 1 },
     { "ipad14,3-24B115", "iPad14,3", "24B115", "ddd7c7b84b20a50491cd079da94639a19432b038100b5a5b987b74d2b2e36a75", 5, 0, 1, 1 },
     { "ipad14,3-24B119", "iPad14,3", "24B119", "fecb9b3bf4d34dc80b6b6925ff77c0976ce60a434343490444d2530b1f7ef1fe", 5, 0, 1, 1 },
-    { "ipad14,3-24B156", "iPad14,3", "24B156", "728da17ffbb76f6f5ce12bd12666b189bb00183da9baf2b2f17ef0864ff5f5da", 5, 0, 2, 1 },
+    { "ipad14,3-24B156", "iPad14,3", "24B156", "728da17ffbb76f6f5ce12bd12666b189bb00183da9baf2b2f17ef0864ff5f5da", 5, 0, 1, 1 },
     { "ipad14,4-24A435", "iPad14,4", "24A435", "e625763c91d7b4ce4a4bdc1e6625f4698c3eece87b8078c9c79fff9f2d18f13b", 5, 0, 1, 1 },
     { "ipad14,4-24A437", "iPad14,4", "24A437", "72894b150e2abee55e2b2bf8a3e9d5631ddfa623fb8a3cfc40d0c6981c776835", 5, 0, 1, 1 },
     { "ipad14,4-24A446", "iPad14,4", "24A446", "9bb7bb122e30182d6339e1078d0ebe5a98ac9d1b755e93e8704e868c0d449e5a", 5, 0, 1, 1 },

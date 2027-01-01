@@ -38,7 +38,10 @@
   },
   "hwx_cpu_subtype": 5,
   "identifier": "ipad14,3-24B156",
+  "kernel_darwin_version": "27.2.0",
   "kernel_sha256": "728da17ffbb76f6f5ce12bd12666b189bb00183da9baf2b2f17ef0864ff5f5da",
+  "kernel_uuid": "BEBF9203-0640-36F2-9107-F3B4DF986F7F",
+  "kernel_xnu_version": "13432.42.3~28",
   "machine": "iPad14,3",
   "remotecall": "KRWDuoRemoteCallTarget24B115iPad14_3",
   "runtime_validated": false,
@@ -71,12 +74,7 @@
   "terminus_plan": {
     "carrier": null,
     "geometry_class": "legacy",
-    "plan_supported": false,
-    "unsupported_reasons": [
-      "Deterministic kernel data abort at the frozen host_statistics64 bulk copyout on real iPad14,3 / 24B156 hardware (3/3 runs, issue #107); ANE subtype 5 on 42-bit iPads faults inside host_statistics64 before any tweak runs. Held out of Experimental admission until the subtype-5 bulk copyout path is fixed."
-    ]
-  },
-  "kernel_uuid": "BEBF9203-0640-36F2-9107-F3B4DF986F7F",
-  "kernel_darwin_version": "27.2.0",
-  "kernel_xnu_version": "13432.42.3~28"
+    "plan_supported": true,
+    "unsupported_reasons": []
+  }
 }
