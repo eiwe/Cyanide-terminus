@@ -1656,6 +1656,8 @@ typedef struct {
     [self emit:[NSString stringWithFormat:@"ROUTE-B %@ nameOffHist %@",
         tag, hist.length ? hist : @"(none)"]];
 
+    uint64_t uc = 0;
+
     // beta78: heap-band scan. Depth-4 DFS from anedProc visited 1312
     // objects with zero ANE vptrs/names -- the uc/hints objects are not
     // linked into the proc graph within reach. Scan the heap band around
@@ -1709,7 +1711,6 @@ typedef struct {
     //    p_task (0x10) holds on 24B156. Full-dump the aned proc's first
     //    0x400 bytes (the struct map), try task@0x10, then sweep EVERY
     //    canonical pointer in proc+0..0x400 through the user-client scan.
-    uint64_t uc = 0;
     if (anedProc) {
         [self emit:@"ROUTE-B aned struct dump (qword: value):"];
         for (NSUInteger off = 0; off <= 0x400; off += 8) {
