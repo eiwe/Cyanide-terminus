@@ -446,14 +446,16 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
         .write = KRWSessionWrite,
     };
 
-    // Route B disarm pass P1 (beta63): everything loaded so far -- carrier
-    // prep, template loads, the freeze loads -- has baked its slot target
-    // into its program resource. Walk the ANE program table and rewrite the
-    // baked fields before the ~28-31 s teardown fuse runs. Recon-only on
-    // failure; the session must not die with the walk. After the primitive
-    // switch so the read path is the bulk session's own (beta65's P1 read
-    // returned 0 through the pre-switch path).
-    [self krwRouteBDisarmPassWithTag:@"P1"];
+    // Route B disarm pass P1: DISABLED in beta68. The freeze-phase loads
+    // arm the ~26-31 s bomb (panic 122052: data abort at P1+25 s -- the
+    // fuse fired mid-walk), the bulk read path is ~1.6 ms/read (P1's
+    // budget ate the fuse), and P2 (socket path, microseconds/read) runs
+    // seconds later and its repairs still land inside every armed
+    // program's timer window. P1 kept for reference; flip to YES only if
+    // P2 proves too late.
+    if (kRouteBP1Enabled) {
+        [self krwRouteBDisarmPassWithTag:@"P1"];
+    }
 
     return YES;
 }
@@ -1155,6 +1157,8 @@ static const uint64_t kRouteBVtableHints     = 0x8023c18ULL; /* ANEClientHints s
 static const uint64_t kRouteBVtableResource  = 0x801f328ULL; /* OSValueObject<ANEProgramResource*> stored */
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
+// P1 (end-of-begin pass) disabled in beta68: see the call site.
+static const BOOL kRouteBP1Enabled           = NO;
 static const NSUInteger kRouteBMaxRepairs    = 64;
 static const NSTimeInterval kRouteBPassBudgetSeconds = 22.0;
 
