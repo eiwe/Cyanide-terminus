@@ -1562,7 +1562,7 @@ typedef struct {
             [self emit:[NSString stringWithFormat:
                 @"ROUTE-B %@ fast proc#%lu \"%@\"%@",
                 tag, (unsigned long)procCount, line,
-                anedHere ? @" <== ANED" : @"]];
+                anedHere ? @" <== ANED" : @""]];
         }
         if (anedProc) break;
         uint64_t next = [self routeBNextProc:entry head:head tag:tag];
