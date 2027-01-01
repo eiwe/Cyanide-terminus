@@ -1795,8 +1795,8 @@ typedef struct {
             @"ROUTE-B %@ heap-scan done scanned=%lu hits=%lu uc=%@%s",
             tag, (unsigned long)scanned, (unsigned long)hits,
             uc ? KRWHex64(uc) : @"(none)", budgetDone ? " BUDGET" : ""]];
-        [self routeBCrumb:[NSString stringWithFormat:@"
-            ROUTE-B %@ heap-scan done crumb scanned=%lu hits=%lu uc=%@",
+        [self routeBCrumb:[NSString stringWithFormat:
+            @"ROUTE-B %@ heap-scan done crumb scanned=%lu hits=%lu uc=%@",
             tag, (unsigned long)scanned, (unsigned long)hits,
             uc ? KRWHex64(uc) : @"(none)"]];
     }
@@ -1884,8 +1884,8 @@ typedef struct {
             @"ROUTE-B %@ DFS done visited=%lu hit=%@",
             tag, (unsigned long)vis.count,
             uc ? KRWHex64(uc) : @"(none)"]];
-        [self routeBCrumb:[NSString stringWithFormat:@"
-            ROUTE-B %@ DFS done crumb visited=%lu", tag,
+        [self routeBCrumb:[NSString stringWithFormat:
+            @"ROUTE-B %@ DFS done crumb visited=%lu", tag,
             (unsigned long)vis.count]];
         free(vis.objs);
     }
