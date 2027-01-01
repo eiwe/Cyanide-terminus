@@ -1807,8 +1807,10 @@ typedef struct {
     uint64_t chaseSlots = 0, chaseMask = 0;
     NSMutableArray<NSNumber *> *chaseResources = [NSMutableArray array];
     if (anedProc) {
-        const uint64_t winLo = self.slide + 0xb887300ULL;
-        const uint64_t winHi = self.slide + 0xb887a00ULL;
+        // LINK VAs (+slide at runtime) -- beta84 shipped slide+0xb887300
+        // (missing the 0xfffffe00 high bits) and chased userspace garbage.
+        const uint64_t winLo = self.slide + 0xfffffe000b887300ULL;
+        const uint64_t winHi = self.slide + 0xfffffe000b887a00ULL;
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ window chase start win=%@..%@", tag,
             KRWHex64(winLo), KRWHex64(winHi)]];
