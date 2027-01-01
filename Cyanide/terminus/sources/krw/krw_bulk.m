@@ -1244,27 +1244,51 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
     static const uint32_t kRouteBAnedWord = 0x64656e61u;
     uint64_t head = slideVA;
     uint64_t entry = [self routeBReadStrip:head + kRouteBProcListOff];
+    if (entry) {
+        [self emit:@"ROUTE-B proc0 raw dump:"];
+        for (NSUInteger off = 0; off <= 0x400; off += 8) {
+            uint64_t word = 0;
+            [self routeBReadQword:entry + off value:&word];
+            if (word) {
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B proc0 +0x%03zx=%@", off, KRWHex64(word)]];
+            }
+        }
+    }
     NSUInteger procCount = 0, nameHits = 0, anedNameOffset = 0;
     uint64_t anedProc = 0;
     NSUInteger nameOffHist[17] = {0};
     while (entry && entry != head && procCount < 4096) {
         BOOL anedHere = NO;
         NSUInteger procsNameHits = 0;
-        for (NSUInteger off = 0; off <= 0x400; off += 8) {
+        for (NSUInteger off = 0; off <= 0x800; off += 8) {
             uint64_t word = 0;
             if (![self routeBReadQword:entry + off value:&word]) continue;
-            if (word >> 32) continue;  // name fields are zero-extended
-            uint32_t low = (uint32_t)word;
-            uint8_t b[4] = {low & 0xff, (low >> 8) & 0xff,
-                            (low >> 16) & 0xff, (low >> 24) & 0xff};
-            BOOL printable = b[0] >= 0x20 && b[0] < 0x7f;
-            for (int i = 1; i < 4 && printable; i += 1)
-                printable = b[i] >= 0x20 && b[i] < 0x7f;
+            uint32_t lo = (uint32_t)word;
+            uint32_t hi = (uint32_t)(word >> 32);
+            uint8_t b[4];
+            BOOL printable = NO;
+            if ((lo & 0xff) >= 0x20 && (lo & 0xff) < 0x7f &&
+                ((lo >> 8) & 0xff) >= 0x20 && ((lo >> 8) & 0xff) < 0x7f &&
+                ((lo >> 16) & 0xff) >= 0x20 && ((lo >> 16) & 0xff) < 0x7f &&
+                ((lo >> 24) & 0xff) >= 0x20 && ((lo >> 24) & 0xff) < 0x7f) {
+                printable = YES;
+                b[0] = lo & 0xff; b[1] = (lo >> 8) & 0xff;
+                b[2] = (lo >> 16) & 0xff; b[3] = (lo >> 24) & 0xff;
+            } else if ((hi & 0xff) >= 0x20 && (hi & 0xff) < 0x7f &&
+                ((hi >> 8) & 0xff) >= 0x20 && ((hi >> 8) & 0xff) < 0x7f &&
+                ((hi >> 16) & 0xff) >= 0x20 && ((hi >> 16) & 0xff) < 0x7f &&
+                ((hi >> 24) & 0xff) >= 0x20 && ((hi >> 24) & 0xff) < 0x7f) {
+                printable = YES;
+                b[0] = hi & 0xff; b[1] = (hi >> 8) & 0xff;
+                b[2] = (hi >> 16) & 0xff; b[3] = (hi >> 24) & 0xff;
+            }
             if (!printable) continue;
+            if (lo == kRouteBAnedWord) { /* aned latch below uses lo */ }
             nameHits += 1;
             procsNameHits += 1;
             nameOffHist[off / 8] += 1;
-            if (low == kRouteBAnedWord) {
+            if (lo == kRouteBAnedWord || hi == kRouteBAnedWord) {
                 anedProc = entry;
                 anedNameOffset = off;
                 anedHere = YES;
