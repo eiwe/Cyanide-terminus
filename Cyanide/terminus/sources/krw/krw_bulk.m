@@ -1198,7 +1198,12 @@ static BOOL RouteBIsKernelVA(uint64_t value) {
 static BOOL RouteBPointerPlausible(uint64_t value) {
     if (!RouteBIsKernelVA(value)) return NO;
     uint64_t band = (value >> 32) & 0xffffULL;
-    return band >= 0xfd00 && band <= 0xfeff;
+    if (band < 0xfd00 || band > 0xfeff) return NO;
+    // Law 4 (panic 170655): a tagged/unaligned pointer (0x...cff9) made
+    // the 8-byte carrier read straddle a 1024 B zone object boundary and
+    // trip zalloc's bound check. Every dereferenced pointer must be
+    // 8-byte aligned.
+    return (value & 0x7ULL) == 0;
 }
 
 static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
