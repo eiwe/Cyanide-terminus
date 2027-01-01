@@ -1417,8 +1417,8 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
                     uint32_t lo = (uint32_t)word;
                     uint32_t hi = (uint32_t)(word >> 32);
                     for (NSNumber *pid in anedPids) {
-                        if (lo == (uint32_t)pid.unsignedValue ||
-                            hi == (uint32_t)pid.unsignedValue) {
+                        if (lo == (uint32_t)pid.unsignedIntValue ||
+                            hi == (uint32_t)pid.unsignedIntValue) {
                             anedProc = entry;
                             anedNameOffset = pidOff;
                             [self emit:[NSString stringWithFormat:
