@@ -1334,8 +1334,11 @@ typedef struct {
         }
     }
     if (depth >= 4) return 0;
+    // beta82: 15 s -> 4 s. Depth-4 DFS from anedProc was proven
+    // exhausted (1312 objects, zero ANE vptrs/names); it stays as a
+    // bounded last resort, not a fuse-eater.
     if ((depth & 63) == 0 &&
-        BulkElapsedMilliseconds(budgetStart) > 15000) {
+        BulkElapsedMilliseconds(budgetStart) > 4000) {
         [self emit:[NSString stringWithFormat:
             @"ROUTE-B %@ DFS budget exhausted (visited=%lu)",
             tag, (unsigned long)vis->count]];
@@ -1519,7 +1522,68 @@ typedef struct {
     NSUInteger procCount = 0, nameHits = 0, anedNameOffset = 0;
     uint64_t anedProc = 0;
     NSUInteger nameOffHist[17] = {0};
+
+    // beta82: FAST name walk. beta70 proved p_comm at +0x558 (16 chars
+    // chunked at 0x558/0x560/0x568/0x570) and "aned" is exactly 4 chars,
+    // so the name's first qword always carries it in the low int32 at
+    // +0x558. 2 reads per proc (the two comm qwords) + 1 next-pointer
+    // read, instead of the 257-read 0x00..0x800 window -- at the observed
+    // ~160 us/read the old scan alone burned 10+ s and the ~26 s fuse
+    // fired mid-walk (panics 173806/174409). The window scan below stays
+    // as a MISS-only fallback for its pid-histogram forensics.
     while (entry && entry != head && procCount < 4096) {
+        uint64_t w558 = 0, w560 = 0;
+        [self routeBReadQword:entry + kRouteBProcCommOff value:&w558];
+        [self routeBReadQword:entry + kRouteBProcCommOff + 8 value:&w560];
+        const uint64_t commWords[2] = { w558, w560 };
+        BOOL anedHere = NO;
+        for (int half = 0; half < 4 && !anedHere; half += 1) {
+            uint32_t chunk = (half & 1)
+                ? (uint32_t)(commWords[half >> 1] >> 32)
+                : (uint32_t)commWords[half >> 1];
+            if (chunk == kRouteBAnedWord) {
+                anedProc = entry;
+                anedNameOffset = kRouteBProcCommOff + (size_t)(half >> 1) * 8;
+                anedHere = YES;
+            }
+        }
+        // One name line per proc (first 8 chars; forensics).
+        {
+            uint8_t b[8];
+            for (int i = 0; i < 8; i += 1) {
+                uint64_t word = commWords[i >> 3];
+                b[i] = (uint8_t)(word >> (8 * (i & 7)));
+            }
+            NSMutableString *line = [NSMutableString string];
+            for (int i = 0; i < 8; i += 1) {
+                if (b[i] >= 0x20 && b[i] < 0x7f)
+                    [line appendFormat:@"%c", (char)b[i]];
+            }
+            [self emit:[NSString stringWithFormat:
+                @"ROUTE-B %@ fast proc#%lu \"%@\"%@",
+                tag, (unsigned long)procCount, line,
+                anedHere ? @" <== ANED" : @"]];
+        }
+        if (anedProc) break;
+        uint64_t next = [self routeBNextProc:entry head:head tag:tag];
+        if (!next) break;
+        entry = next;
+        procCount += 1;
+        if ((procCount & 63) == 0) {
+            [self emit:[NSString stringWithFormat:
+                @"ROUTE-B %@ fast progress procs=%lu", tag,
+                (unsigned long)procCount]];
+        }
+    }
+    if (anedProc) {
+        [self emit:[NSString stringWithFormat:
+            @"ROUTE-B %@ ANED (fast) proc=%@ after %lu procs",
+            tag, KRWHex64(anedProc), (unsigned long)procCount]];
+    }
+
+    // MISS fallback: the legacy 0x00..0x800 window scan (pid histogram +
+    // printable-chunk forensics). Only runs when the fast walk missed.
+    while (!anedProc && entry && entry != head && procCount < 4096) {
         BOOL anedHere = NO;
         NSUInteger procsNameHits = 0;
         for (NSUInteger off = 0; off <= 0x800; off += 8) {
@@ -1750,7 +1814,9 @@ typedef struct {
                         off, KRWHex64(ptr)]];
                     break;
                 }
-                if (BulkElapsedMilliseconds(sweepStart) > 15000) {
+                // beta82: 15 s -> 6 s (bounded last resort; the heap-scan
+                // and task-scan phases already cover the promising ground).
+                if (BulkElapsedMilliseconds(sweepStart) > 6000) {
                     [self emit:[NSString stringWithFormat:
                         @"ROUTE-B task-sweep budget exhausted at +0x%03zx",
                         off]];
