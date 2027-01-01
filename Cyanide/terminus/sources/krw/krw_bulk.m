@@ -1242,9 +1242,12 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
     // Law 5 (panics 123400 + 171810): a band-plausible but UNMAPPED
     // next pointer (far 0xfffffe15d700f800, band fe15 -- a hole) passed
     // the plausibility gate, the carrier read hung on it, and the ~26 s
-    // fuse panicked the copyio path. Procs live in one zone slab: the
-    // next pointer must stay in the same 256 MB bucket as the entry.
-    if (!RouteBPointerPlausible(next) || (next >> 28) != (entry >> 28)) {
+    // fuse panicked the copyio path. Procs live in one zone neighbourhood:
+    // the next pointer must be within +-256 MB of the entry (a 28-bit
+    // bucket was too tight -- beta80 bailed on a legit 107 MB jump).
+    int64_t delta = (int64_t)next - (int64_t)entry;
+    if (!RouteBPointerPlausible(next) || delta < -(1LL << 28) ||
+        delta > (1LL << 28)) {
         [self emit:[NSString stringWithFormat:
             @"ROUTE-B %@ BAIL implausible next raw=%@ at proc=%@",
             tag, KRWHex64(raw), KRWHex64(entry)]];
