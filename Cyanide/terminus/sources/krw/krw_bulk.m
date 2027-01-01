@@ -1,5 +1,6 @@
 #import "krw_internal.h"
 #import "cy_vm_stats.h"
+#import "../../../LogTextView.h"
 
 #import <mach/mach.h>
 #import <mach/mach_host.h>
@@ -1230,6 +1231,16 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
     return RouteBStripPAC(word);
 }
 
+// beta83 breadcrumb: emit + immediate F_FULLFSYNC. Panic 181007 proved the
+// 50 ms fsync cadence is not enough -- it only fires on a line WRITE, so a
+// pass that hangs on a carrier read loses every line since the last synced
+// write (the whole Route-B pass vanished from media). Crumbs mark phase
+// boundaries and walk progress; the last crumb on media pinpoints the stall.
+- (void)routeBCrumb:(NSString *)line {
+    [self emit:line];
+    log_force_flush();
+}
+
 // Law-2 gated list advance: read entry->p_list.next, strip, and only
 // follow it if it is a plausible kernel/heap pointer; otherwise bail the
 // walk with a breadcrumb instead of hanging the carrier on garbage
@@ -1446,7 +1457,7 @@ typedef struct {
     // image origin: panic #24 window 0xb887300 + 0x323d0000 = 0x3dc57300;
     // krw_bulk.m resolves control pointers the same way).
     uint64_t slideVA = self.slide + kRouteBAllprocLinkVA;
-    [self emit:[NSString stringWithFormat:
+    [self routeBCrumb:[NSString stringWithFormat:
         @"ROUTE-B %@ start slide=%@ allproc=%@", tag,
         KRWHex64(self.slide), KRWHex64(slideVA)]];
 
@@ -1469,7 +1480,7 @@ typedef struct {
     static const uint32_t kRouteBAnedWord = 0x64656e61u;
     uint64_t head = slideVA;
     uint64_t entry = [self routeBReadStrip:head + kRouteBProcListOff];
-    [self emit:[NSString stringWithFormat:@"ROUTE-B %@ head=%@ entry=%@", tag,
+    [self routeBCrumb:[NSString stringWithFormat:@"ROUTE-B %@ head=%@ entry=%@", tag,
         KRWHex64(head), KRWHex64(entry)]];
     for (NSUInteger off = 0; off <= 0x20; off += 8) {
         uint64_t word = 0;
@@ -1569,14 +1580,14 @@ typedef struct {
         if (!next) break;
         entry = next;
         procCount += 1;
-        if ((procCount & 63) == 0) {
-            [self emit:[NSString stringWithFormat:
-                @"ROUTE-B %@ fast progress procs=%lu", tag,
-                (unsigned long)procCount]];
+        if ((procCount & 15) == 0) {
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ fast progress procs=%lu entry=%@", tag,
+                (unsigned long)procCount, KRWHex64(entry)]];
         }
     }
     if (anedProc) {
-        [self emit:[NSString stringWithFormat:
+        [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ ANED (fast) proc=%@ after %lu procs",
             tag, KRWHex64(anedProc), (unsigned long)procCount]];
     }
@@ -1741,6 +1752,9 @@ typedef struct {
     // OSValueObject<ANEProgramResource*> 0x801f318; link VAs, +slide at
     // runtime, PAC-signed in memory -- compare the stripped value).
     if (anedProc && !uc) {
+        [self routeBCrumb:[NSString stringWithFormat:
+            @"ROUTE-B %@ heap-scan start center=%@ span=+-8MB", tag,
+            KRWHex64(anedProc & ~0x1fffffULL)]];
         uint64_t scanStart = mach_absolute_time();
         const uint64_t vts[3] = { 0x80241f8, 0x8023c08, 0x801f318 };
         const int64_t span = 8LL << 20;
@@ -1781,13 +1795,18 @@ typedef struct {
             @"ROUTE-B %@ heap-scan done scanned=%lu hits=%lu uc=%@%s",
             tag, (unsigned long)scanned, (unsigned long)hits,
             uc ? KRWHex64(uc) : @"(none)", budgetDone ? " BUDGET" : ""]];
+        [self routeBCrumb:[NSString stringWithFormat:@"
+            ROUTE-B %@ heap-scan done crumb scanned=%lu hits=%lu uc=%@",
+            tag, (unsigned long)scanned, (unsigned long)hits,
+            uc ? KRWHex64(uc) : @"(none)"]];
     }
     // 2. task + ANE user client. Release 66: neither p_comm (0x34) nor
     //    p_task (0x10) holds on 24B156. Full-dump the aned proc's first
     //    0x400 bytes (the struct map), try task@0x10, then sweep EVERY
     //    canonical pointer in proc+0..0x400 through the user-client scan.
     if (anedProc) {
-        [self emit:@"ROUTE-B aned struct dump (qword: value):"];
+        [self routeBCrumb:[NSString stringWithFormat:
+            @"ROUTE-B %@ struct dump start proc=%@", tag, KRWHex64(anedProc)]];
         for (NSUInteger off = 0; off <= 0x400; off += 8) {
             uint64_t word = 0;
             [self routeBReadQword:anedProc + off value:&word];
@@ -1817,7 +1836,7 @@ typedef struct {
                 // beta82: 15 s -> 6 s (bounded last resort; the heap-scan
                 // and task-scan phases already cover the promising ground).
                 if (BulkElapsedMilliseconds(sweepStart) > 6000) {
-                    [self emit:[NSString stringWithFormat:
+                    [self routeBCrumb:[NSString stringWithFormat:
                         @"ROUTE-B task-sweep budget exhausted at +0x%03zx",
                         off]];
                     break;
@@ -1865,10 +1884,13 @@ typedef struct {
             @"ROUTE-B %@ DFS done visited=%lu hit=%@",
             tag, (unsigned long)vis.count,
             uc ? KRWHex64(uc) : @"(none)"]];
+        [self routeBCrumb:[NSString stringWithFormat:@"
+            ROUTE-B %@ DFS done crumb visited=%lu", tag,
+            (unsigned long)vis.count]];
         free(vis.objs);
     }
     if (!uc) {
-        [self emit:[NSString stringWithFormat:
+        [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ fallback: task-scanning all procs", tag]];
         entry = [self routeBReadStrip:head + kRouteBProcListOff];
         NSUInteger scanned = 0;
@@ -1897,7 +1919,7 @@ typedef struct {
         }
     }
     if (!uc) {
-        [self emit:[NSString stringWithFormat:
+        [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ FAIL no ANE user client found", tag]];
         return;
     }
@@ -2017,7 +2039,7 @@ typedef struct {
                 (unsigned long)bandHits, (unsigned long)repairs]];
         }
     }
-    [self emit:[NSString stringWithFormat:
+    [self routeBCrumb:[NSString stringWithFormat:
         @"ROUTE-B %@ DONE nodes=%lu res=%lu band=%lu repairs=%lu "
         "resOff={08:%lu,10:%lu,20:%lu,28:%lu,other:%lu} firstBaked=%@ "
         "firstBakedOff=0x%02zx",

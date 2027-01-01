@@ -25,6 +25,9 @@
 const char *cyanide_build_stamp(void);
 void log_init(void);
 void log_write(const char *msg);
+// beta83: force the NEXT logged line to F_FULLFSYNC immediately (Route-B
+// breadcrumb durability -- the 50 ms cadence only fires on a line write).
+void log_force_flush(void);
 void log_write_raw_no_timestamp(const char *msg);
 void log_set_verbose(BOOL enabled);
 BOOL log_verbose_enabled(void);

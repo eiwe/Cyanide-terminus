@@ -78,6 +78,12 @@ static FILE *log_file                = NULL;
 // and buys resolution exactly where it matters.
 #define LOG_FSYNC_INTERVAL_NS 50000000ULL
 static uint64_t log_last_fsync_ns = 0;
+// beta83 breadcrumb: the 50 ms cadence only fires ON a line write, so a pass
+// that hangs on a carrier read after its last sync loses everything since
+// (panic 181007: the whole Route-B pass hung with ZERO ROUTE-B lines on
+// media). log_force_flush() marks the next line write for an immediate
+// F_FULLFSYNC, so Route-B breadcrumbs survive the fuse.
+static volatile int log_force_fsync = 0;
 // The 50 ms cadence above is for a run in progress, where a panic can land at
 // any line. Once the run has finished (log_session_run_finished) the file stays
 // open for the background tail, but that tail can last for days with Keep
@@ -228,13 +234,16 @@ static void log_write_raw_internal(const char *msg, int skipTimestamp) {
                 // is not perturbed by a flash write per line -- worst case we
                 // lose the last LOG_FSYNC_INTERVAL_NS of output.
                 uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-                if (nowNS - log_last_fsync_ns >= log_fsync_interval_ns) {
+                int force = log_force_fsync;
+                if (force || nowNS - log_last_fsync_ns >= log_fsync_interval_ns) {
                     // fsync() is NOT enough on Apple platforms -- it only pushes
                     // to the drive, which is why chain logs were still 0 bytes
                     // after panics. F_FULLFSYNC is the one that reaches media.
                     fcntl(fileno(log_file), F_FULLFSYNC, 0);
                     log_last_fsync_ns = nowNS;
+                    log_force_fsync = 0;
                 }
+                (void)force;
                 // After the run: stop the tail at its limit. The path is kept,
                 // so View Log and Share Log still find this session's file.
                 if (log_tail_limit_bytes > 0 && ftello(log_file) > log_tail_limit_bytes) {
@@ -309,6 +318,10 @@ static bool log_line_is_routine_remotecall(const char *msg) {
     for (size_t i = 0; i < sizeof(keep) / sizeof(keep[0]); i++)
         if (strcasestr(msg, keep[i])) return false;   // keep it
     return true;   // routine [RC] success/progress line — suppress
+}
+
+void log_force_flush(void) {
+    log_force_fsync = 1;
 }
 
 void log_write(const char *msg) {
