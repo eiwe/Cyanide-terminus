@@ -1243,73 +1243,87 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
     return next;
 }
 
-// beta74: depth-2 object-graph BFS from the aned proc. The task-window
-// and proc-pointer sweeps (beta72/73) found zero C++ vptrs and zero
-// ANE* class names within 0..0x200 -- the ANE objects live 2+ hops out.
-// Seeds: every plausible pointer in anedProc+0..0x400. Level 2: the first
-// few plausible pointers inside each seed; check each level-2 object's
-// vtable zone, +0/+0x18 vptrs and the isa-chain class name for "ANE*".
-- (uint64_t)routeBScanANEObjectGraphFromProc:(uint64_t)anedProc
-                                         tag:(NSString *)tag {
-    NSUInteger seeds = 0, lvl2 = 0, checked = 0;
-    for (NSUInteger off = 0; off <= 0x400; off += 8) {
-        uint64_t seed = [self routeBReadStrip:anedProc + off];
-        if (!RouteBPointerPlausible(seed)) continue;
-        seeds += 1;
-        for (NSUInteger soff = 0; soff <= 0x100; soff += 8) {
-            uint64_t obj = [self routeBReadStrip:seed + soff];
-            if (!RouteBPointerPlausible(obj)) continue;
-            if (obj == anedProc || obj == seed) continue;
-            if (lvl2 >= 900) break;
-            lvl2 += 1;
-            // vptr zone check on the object itself
-            uint64_t w0 = 0, w18 = 0;
-            [self routeBReadQword:obj value:&w0];
-            [self routeBReadQword:obj + 0x18 value:&w18];
-            for (uint64_t vt = 0; vt < 2; vt += 1) {
-                uint64_t stored = vt ? w18 : w0;
-                uint64_t s = RouteBStripPAC(stored);
-                if (s >= self.slide + 0x801f000 && s <= self.slide + 0x8026000) {
+// beta75: bounded depth-first object-graph walk from the aned proc.
+// The task-window sweep (0..0x200) and the depth-2 BFS found zero C++
+// vptrs and zero ANE* class names -- the ANE objects hang off the IOKit
+// per-task structures (itksel/io_table), 2-3 hops out. DFS: every
+// plausible pointer is followed (window 0x80, root window 0x400), each
+// visited object gets (a) a vtable-zone check on +0/+0x18 against
+// slide+0x801f000..0x8026000 and (b) an isa-chain class-name check for
+// "ANE*". Visited set + 15 s budget cap the walk.
+typedef struct {
+    uint64_t *objs;
+    NSUInteger count;
+    NSUInteger cap;
+} RouteBVisited;
+
+- (uint64_t)routeBDFS:(uint64_t)obj depth:(NSUInteger)depth
+             visited:(RouteBVisited *)vis budget:(uint64_t)budgetStart
+                 tag:(NSString *)tag {
+    if (!RouteBPointerPlausible(obj) || depth > 3) return 0;
+    for (NSUInteger i = 0; i < vis->count; i += 1)
+        if (vis->objs[i] == obj) return 0;
+    if (vis->count >= vis->cap) return 0;
+    vis->objs[vis->count] = obj;
+    vis->count += 1;
+
+    uint64_t w0 = 0, w18 = 0;
+    [self routeBReadQword:obj value:&w0];
+    [self routeBReadQword:obj + 0x18 value:&w18];
+    for (int half = 0; half < 2; half += 1) {
+        uint64_t stored = half ? w18 : w0;
+        uint64_t s = RouteBStripPAC(stored);
+        if (s >= self.slide + 0x801f000 && s <= self.slide + 0x8026000) {
+            [self emit:[NSString stringWithFormat:
+                @"ROUTE-B %@ DFS VTABLE-ZONE obj=%@ depth=%lu v=%@",
+                tag, KRWHex64(obj), (unsigned long)depth, KRWHex64(stored)]];
+            return obj;
+        }
+    }
+    uint64_t isa = RouteBStripPAC(w0);
+    if (RouteBPointerPlausible(isa)) {
+        uint64_t namePtr = [self routeBReadStrip:isa + 0x8];
+        if (RouteBPointerPlausible(namePtr)) {
+            uint64_t n0 = 0, n1 = 0;
+            [self routeBReadQword:namePtr value:&n0];
+            [self routeBReadQword:namePtr + 8 value:&n1];
+            char name[17];
+            memcpy(name, &n0, 8);
+            memcpy(name + 8, &n1, 8);
+            name[16] = 0;
+            BOOL printable = YES;
+            for (int i = 0; i < 16 && name[i]; i += 1)
+                if (name[i] < 0x20 || name[i] > 0x7e) { printable = NO; break; }
+            if (printable && name[0]) {
+                if (vis->count <= 300) {
                     [self emit:[NSString stringWithFormat:
-                        @"ROUTE-B %@ graph VTABLE-ZONE obj=%@ seed=%+0x%03zx/%+03zx v=%@",
-                        tag, KRWHex64(obj), (ssize_t)off, (ssize_t)soff, KRWHex64(stored)]];
+                        @"ROUTE-B %@ DFS name obj=%@ d=%lu '%s'",
+                        tag, KRWHex64(obj), (unsigned long)depth, name]];
                 }
-            }
-            // isa-chain class name
-            uint64_t isa = RouteBStripPAC(w0);
-            if (RouteBPointerPlausible(isa)) {
-                uint64_t namePtr = [self routeBReadStrip:isa + 0x8];
-                if (RouteBPointerPlausible(namePtr)) {
-                    uint64_t n0 = 0, n1 = 0;
-                    [self routeBReadQword:namePtr value:&n0];
-                    [self routeBReadQword:namePtr + 8 value:&n1];
-                    char name[17];
-                    memcpy(name, &n0, 8);
-                    memcpy(name + 8, &n1, 8);
-                    name[16] = 0;
-                    BOOL printable = YES;
-                    for (int i = 0; i < 16 && name[i]; i += 1)
-                        if (name[i] < 0x20 || name[i] > 0x7e) { printable = NO; break; }
-                    if (printable && name[0]) {
-                        checked += 1;
-                        if (((uint32_t)n0 & 0x00ffffffu) == 0x00454e41u) {
-                            [self emit:[NSString stringWithFormat:
-                                @"ROUTE-B %@ graph HIT obj=%@ seed=%+0x%03zx/%+03zx class='%s'",
-                                tag, KRWHex64(obj), (ssize_t)off, (ssize_t)soff, name]];
-                            return obj;
-                        }
-                        if (checked <= 400) {
-                            [self emit:[NSString stringWithFormat:
-                                @"ROUTE-B graph name obj=%@ seed=%+0x%03zx/%+03zx '%s'",
-                                KRWHex64(obj), (ssize_t)off, (ssize_t)soff, name]];
-                        }
-                    }
+                if (((uint32_t)n0 & 0x00ffffffu) == 0x00454e41u) {
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ DFS HIT obj=%@ depth=%lu class='%s'",
+                        tag, KRWHex64(obj), (unsigned long)depth, name]];
+                    return obj;
                 }
             }
         }
     }
-    [self emit:[NSString stringWithFormat:@"ROUTE-B %@ graph MISS (seeds=%lu lvl2=%lu names=%lu)",
-        tag, (unsigned long)seeds, (unsigned long)lvl2, (unsigned long)checked]];
+    if (depth >= 3) return 0;
+    if ((depth & 63) == 0 &&
+        BulkElapsedMilliseconds(budgetStart) > 15000) {
+        [self emit:[NSString stringWithFormat:
+            @"ROUTE-B %@ DFS budget exhausted (visited=%lu)",
+            tag, (unsigned long)vis->count]];
+        return 0;
+    }
+    NSUInteger win = depth == 0 ? 0x400 : 0x80;
+    for (NSUInteger off = 0; off <= win; off += 8) {
+        uint64_t child = [self routeBReadStrip:obj + off];
+        uint64_t hit = [self routeBDFS:child depth:depth + 1
+                              visited:vis budget:budgetStart tag:tag];
+        if (hit) return hit;
+    }
     return 0;
 }
 
@@ -1672,7 +1686,18 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
         }
     }
     if (anedProc && !uc) {
-        uc = [self routeBScanANEObjectGraphFromProc:anedProc tag:tag];
+        RouteBVisited vis;
+        vis.objs = malloc(sizeof(uint64_t) * 4096);
+        vis.count = 0;
+        vis.cap = vis.objs ? 4096 : 0;
+        uint64_t dfsStart = mach_absolute_time();
+        uc = [self routeBDFS:anedProc depth:0 visited:&vis
+                      budget:dfsStart tag:tag];
+        [self emit:[NSString stringWithFormat:
+            @"ROUTE-B %@ DFS done visited=%lu hit=%@",
+            tag, (unsigned long)vis.count,
+            uc ? KRWHex64(uc) : @"(none)"]];
+        free(vis.objs);
     }
     if (!uc) {
         [self emit:[NSString stringWithFormat:
