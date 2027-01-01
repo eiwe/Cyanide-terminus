@@ -1243,6 +1243,76 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
     return next;
 }
 
+// beta74: depth-2 object-graph BFS from the aned proc. The task-window
+// and proc-pointer sweeps (beta72/73) found zero C++ vptrs and zero
+// ANE* class names within 0..0x200 -- the ANE objects live 2+ hops out.
+// Seeds: every plausible pointer in anedProc+0..0x400. Level 2: the first
+// few plausible pointers inside each seed; check each level-2 object's
+// vtable zone, +0/+0x18 vptrs and the isa-chain class name for "ANE*".
+- (uint64_t)routeBScanANEObjectGraphFromProc:(uint64_t)anedProc
+                                         tag:(NSString *)tag {
+    NSUInteger seeds = 0, lvl2 = 0, checked = 0;
+    for (NSUInteger off = 0; off <= 0x400; off += 8) {
+        uint64_t seed = [self routeBReadStrip:anedProc + off];
+        if (!RouteBPointerPlausible(seed)) continue;
+        seeds += 1;
+        for (NSUInteger soff = 0; soff <= 0x100; soff += 8) {
+            uint64_t obj = [self routeBReadStrip:seed + soff];
+            if (!RouteBPointerPlausible(obj)) continue;
+            if (obj == anedProc || obj == seed) continue;
+            if (lvl2 >= 900) break;
+            lvl2 += 1;
+            // vptr zone check on the object itself
+            uint64_t w0 = 0, w18 = 0;
+            [self routeBReadQword:obj value:&w0];
+            [self routeBReadQword:obj + 0x18 value:&w18];
+            for (uint64_t vt = 0; vt < 2; vt += 1) {
+                uint64_t stored = vt ? w18 : w0;
+                uint64_t s = RouteBStripPAC(stored);
+                if (s >= self.slide + 0x801f000 && s <= self.slide + 0x8026000) {
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ graph VTABLE-ZONE obj=%@ seed=%+0x%03zx/%+03zx v=%@",
+                        tag, KRWHex64(obj), (ssize_t)off, (ssize_t)soff, KRWHex64(stored)]];
+                }
+            }
+            // isa-chain class name
+            uint64_t isa = RouteBStripPAC(w0);
+            if (RouteBPointerPlausible(isa)) {
+                uint64_t namePtr = [self routeBReadStrip:isa + 0x8];
+                if (RouteBPointerPlausible(namePtr)) {
+                    uint64_t n0 = 0, n1 = 0;
+                    [self routeBReadQword:namePtr value:&n0];
+                    [self routeBReadQword:namePtr + 8 value:&n1];
+                    char name[17];
+                    memcpy(name, &n0, 8);
+                    memcpy(name + 8, &n1, 8);
+                    name[16] = 0;
+                    BOOL printable = YES;
+                    for (int i = 0; i < 16 && name[i]; i += 1)
+                        if (name[i] < 0x20 || name[i] > 0x7e) { printable = NO; break; }
+                    if (printable && name[0]) {
+                        checked += 1;
+                        if (((uint32_t)n0 & 0x00ffffffu) == 0x00454e41u) {
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ graph HIT obj=%@ seed=%+0x%03zx/%+03zx class='%s'",
+                                tag, KRWHex64(obj), (ssize_t)off, (ssize_t)soff, name]];
+                            return obj;
+                        }
+                        if (checked <= 400) {
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B graph name obj=%@ seed=%+0x%03zx/%+03zx '%s'",
+                                KRWHex64(obj), (ssize_t)off, (ssize_t)soff, name]];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    [self emit:[NSString stringWithFormat:@"ROUTE-B %@ graph MISS (seeds=%lu lvl2=%lu names=%lu)",
+        tag, (unsigned long)seeds, (unsigned long)lvl2, (unsigned long)checked]];
+    return 0;
+}
+
 // Scan one task's field window for an ANE user client. Returns the user
 // client object VA, or 0.
 - (uint64_t)routeBScanTaskForANEClient:(uint64_t)task
@@ -1601,6 +1671,9 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
             }
         }
     }
+    if (anedProc && !uc) {
+        uc = [self routeBScanANEObjectGraphFromProc:anedProc tag:tag];
+    }
     if (!uc) {
         [self emit:[NSString stringWithFormat:
             @"ROUTE-B %@ fallback: task-scanning all procs", tag]];
@@ -1611,7 +1684,7 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
                 [self routeBReadStrip:entry + kRouteBProcTaskOff];
             if (RouteBPointerPlausible(task)) {
                 scanned += 1;
-                uc = [self routeBScanTaskForANEClient:task tag:tag verbose:NO];
+                uc = [self routeBScanTaskForANEClient:task tag:tag verbose:(scanned <= 3)];
                 if (uc) {
                     [self emit:[NSString stringWithFormat:
                         @"ROUTE-B %@ fallback HIT proc=%@ (scanned %lu)",
