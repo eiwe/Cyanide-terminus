@@ -1293,11 +1293,12 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
             @"ROUTE-B %@ name-scan MISS after %lu procs (%lu name hits)",
             tag, (unsigned long)procCount, (unsigned long)nameHits]];
     }
-    NSString *hist = [NSMutableString string];
+    NSMutableString *hist = [NSMutableString string];
     for (NSUInteger i = 0; i <= 16; i += 1)
         if (nameOffHist[i])
-            [hist appendFormat:[hist.length ? @" " : @""] +
-                @"0x%02zx:%lu", i * 8, (unsigned long)nameOffHist[i]];
+            [hist appendFormat:@"%@0x%02zx:%lu",
+                hist.length ? @" " : @"", i * 8,
+                (unsigned long)nameOffHist[i]];
     [self emit:[NSString stringWithFormat:@"ROUTE-B %@ nameOffHist %@",
         tag, hist.length ? hist : @"(none)"]];
 
