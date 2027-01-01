@@ -16,6 +16,11 @@ static const uint64_t kBulkSessionLimitMilliseconds =
     30ULL * 60ULL * 1000ULL;
 #if !KRW_SETUP_ONLY
 static const size_t kObservedWriteBufferLimit = 1U << 20;
+
+// Route B P1 (end-of-begin pass) disabled in beta68: the freeze-phase
+// loads arm the ~26-31 s bomb and the bulk read path is too slow -- see
+// the call site and panic 122052.
+static const BOOL kRouteBP1Enabled = NO;
 #endif
 
 _Static_assert(CYANIDE_HOST_VM_INFO64_COUNT == 0x68,
@@ -1157,8 +1162,6 @@ static const uint64_t kRouteBVtableHints     = 0x8023c18ULL; /* ANEClientHints s
 static const uint64_t kRouteBVtableResource  = 0x801f328ULL; /* OSValueObject<ANEProgramResource*> stored */
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
-// P1 (end-of-begin pass) disabled in beta68: see the call site.
-static const BOOL kRouteBP1Enabled           = NO;
 static const NSUInteger kRouteBMaxRepairs    = 64;
 static const NSTimeInterval kRouteBPassBudgetSeconds = 22.0;
 
