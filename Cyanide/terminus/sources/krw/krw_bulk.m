@@ -1193,7 +1193,10 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
         return;
     }
     uint64_t passStart = mach_absolute_time();
-    uint64_t slideVA = self.slide + (kRouteBAllprocLinkVA - 0xfffffe000700c000ULL);
+    // Runtime VA = slide + link VA (the slide is defined against the link
+    // image origin: panic #24 window 0xb887300 + 0x323d0000 = 0x3dc57300;
+    // krw_bulk.m resolves control pointers the same way).
+    uint64_t slideVA = self.slide + kRouteBAllprocLinkVA;
     [self emit:[NSString stringWithFormat:
         @"ROUTE-B %@ start slide=%@ allproc=%@", tag,
         KRWHex64(self.slide), KRWHex64(slideVA)]];
@@ -1296,8 +1299,8 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
     NSUInteger resOffHit[6] = {0};  // index 5 = "other"
     uint64_t firstBaked = 0;
     NSUInteger firstBakedOff = 0;
-    uint64_t windowLo = self.slide + (0xfffffe000b887000ULL - 0xfffffe000700c000ULL);
-    uint64_t windowHi = self.slide + (0xfffffe000b888000ULL - 0xfffffe000700c000ULL);
+    uint64_t windowLo = self.slide + 0xfffffe000b887000ULL;
+    uint64_t windowHi = self.slide + 0xfffffe000b888000ULL;
     for (uint64_t slot = 0; slot <= mask; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
         if (!node) continue;
