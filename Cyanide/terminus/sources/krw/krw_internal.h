@@ -219,4 +219,11 @@ static inline BOOL KRWNeedsH12CleanZero(const KRWTarget *target,
         target->zeroMapCount == 1 && value != 0 && (value >> 48) == 0;
 }
 
+// Route B: ANE program-table walk + baked-field disarm (beta63, issue
+// #107 family B). Implemented in krw_bulk.m; called at the end of the
+// bulk session begin (P1) and after carrier activation (P2).
+@interface KRWContext (RouteB)
+- (void)krwRouteBDisarmPassWithTag:(NSString *)tag;
+@end
+
 NS_ASSUME_NONNULL_END

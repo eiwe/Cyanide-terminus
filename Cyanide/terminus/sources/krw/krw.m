@@ -1206,6 +1206,10 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     if (![self supportsStableSocketCarrier]) {
         [self selectRuntimePrimitives];
         [self emit:@"KRW carrier selected: ANE"];
+        // Route B disarm pass P2 (beta63): the socket setup (and whatever
+        // ran between begin and here) can load more programs; a second walk
+        // catches their baked fields. Uses the fast socket write path.
+        [self krwRouteBDisarmPassWithTag:@"P2"];
         return YES;
     }
 
@@ -1231,6 +1235,8 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     }
     [self selectRuntimePrimitives];
     [self emit:@"KRW carrier selected: socket"];
+    // Route B disarm pass P2 (beta63); see the ANE branch above.
+    [self krwRouteBDisarmPassWithTag:@"P2"];
     return YES;
 }
 
