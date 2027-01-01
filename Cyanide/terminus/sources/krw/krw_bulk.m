@@ -1248,8 +1248,8 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expected) {
         [self emit:[NSString stringWithFormat:
             @"ROUTE-B %@ proc#%lu %@ comm=\"%c%c%c%c\" %02x%02x%02x%02x%@",
             tag, (unsigned long)procCount, KRWHex64(entry),
-            comm[0] ? comm[0] : \'.\', comm[1] ? comm[1] : \'.\',
-            comm[2] ? comm[2] : \'.\', comm[3] ? comm[3] : \'.\',
+            comm[0] ? comm[0] : '.', comm[1] ? comm[1] : '.',
+            comm[2] ? comm[2] : '.', comm[3] ? comm[3] : '.',
             (uint8_t)comm[0], (uint8_t)comm[1],
             (uint8_t)comm[2], (uint8_t)comm[3],
             ok ? @"" : @" READFAIL"]];
