@@ -1258,6 +1258,19 @@ static NSUInteger gRouteBHeapBN = 0;
 // the record's OWN zone, never chased).
 static uint64_t gRouteBRecHeap[32];
 static NSUInteger gRouteBRecHeapN = 0;
+// beta145: the 0xfe2513 band -- the window array's zone (win+0xb70 engine
+// head, win+0x1010..0x1510 record-array field, cnode +0x638.. raw heaps,
+// chase[1]+0x38). The program-load heap per the kext trace.
+static uint64_t gRouteBWinBand[64];
+static NSUInteger gRouteBWinBandN = 0;
+static void RouteBCollectWinBand(uint64_t v) {
+    if (!RouteBPointerPlausible(v)) return;
+    uint64_t band = (v >> 32) & 0xffff;
+    if (band < 0xfd00 || band > 0xfeff) return;
+    for (NSUInteger i = 0; i < gRouteBWinBandN; i += 1)
+        if (gRouteBWinBand[i] == v) return;
+    if (gRouteBWinBandN < 64) gRouteBWinBand[gRouteBWinBandN++] = v;
+}
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
 static const NSUInteger kRouteBMaxRepairs    = 64;
@@ -2225,6 +2238,8 @@ typedef struct {
             if ([seen containsObject:key]) continue;
             [seen addObject:key];
             [targets addObject:key];
+            // beta145: collect the window-chase band objects.
+            RouteBCollectWinBand(t);
         }
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ window chase %lu targets (%lu read-fails)", tag,
@@ -2988,6 +3003,8 @@ typedef struct {
                     ((w >> 32) & 0xffff) <= 0xfeff &&
                     gRouteBRecHeapN < 32)
                     gRouteBRecHeap[gRouteBRecHeapN++] = w;
+                // beta145: same for the win-band collector.
+                RouteBCollectWinBand(w);
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ cnode dump done", tag]];
@@ -3170,6 +3187,17 @@ typedef struct {
             // own zone). Sweep each +/-0x200.
             for (NSUInteger hi = 0; hi < gRouteBRecHeapN; hi += 1)
                 zweep("recheap", gRouteBRecHeap[hi], 0x200);
+            // beta145: the 0xfe2513 window band (the program-load heap per
+            // the kext trace). Sweep the first 16 distinct objects, each
+            // +/-0x100 (256 reads each = 4k total).
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ WINSWEEP start n=%lu", tag,
+                (unsigned long)gRouteBWinBandN]];
+            for (NSUInteger wi = 0;
+                 wi < gRouteBWinBandN && wi < 16; wi += 1)
+                zweep("winband", gRouteBWinBand[wi], 0x100);
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ WINSWEEP done", tag]];
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECSWEEP done nb=%lu", tag,
                 (unsigned long)gRouteBHeapBN]];
