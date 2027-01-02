@@ -2298,23 +2298,38 @@ typedef struct {
             uint64_t w[9];
             memset(w, 0, sizeof(w));
             BOOL bad = NO;
-            for (int i = 0; i < 9; i += 1) {
+            // beta136: shape check reads ONLY w[0]/w[1] (2 reads instead
+            // of 9 -- 300 targets x 7 = 2.1k reads saved; the 9-word dump
+            // is cosmetic and only fires for shaped/vtable targets or the
+            // first 8 for forensics).
+            for (int i = 0; i < 2; i += 1) {
                 if (![self routeBReadQword:t + (uint64_t)i * 8
                                     value:&w[i]]) {
                     bad = YES;
                     break;
                 }
             }
-            NSMutableString *dump = [NSMutableString string];
-            for (int i = 0; i < 9; i += 1)
-                [dump appendFormat:@" +%02zx=%@", (size_t)i * 8,
-                    KRWHex64(w[i])];
-            [self emit:[NSString stringWithFormat:
-                @"ROUTE-B %@ chase[%lu] obj=%@%s%@", tag,
-                (unsigned long)classified, KRWHex64(t),
-                bad ? " (read-fail)" : "", dump]];
             if (bad) continue;
             uint64_t s0 = RouteBStripPAC(w[0]);
+            uint64_t slotsE = RouteBStripPAC(w[0]);
+            uint64_t maskE = w[1] & 0xffffffffULL;
+            static NSUInteger sProbeBudgetE = 8;
+            BOOL shapedE = !chaseSlots && sProbeBudgetE > 0 && maskE > 0 &&
+                           maskE < 0x100000 &&
+                           RouteBPointerPlausible(slotsE);
+            BOOL vtabledE = s0 >= self.slide + 0x801f000 &&
+                            s0 <= self.slide + 0x8026000;
+            if (shapedE || vtabledE || classified <= 8) {
+                for (int i = 2; i < 9; i += 1)
+                    [self routeBReadQword:t + (uint64_t)i * 8 value:&w[i]];
+                NSMutableString *dump = [NSMutableString string];
+                for (int i = 0; i < 9; i += 1)
+                    [dump appendFormat:@" +%02zx=%@", (size_t)i * 8,
+                        KRWHex64(w[i])];
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ chase[%lu] obj=%@%s%@", tag,
+                    (unsigned long)classified, KRWHex64(t), "", dump]];
+            }
             if (s0 >= self.slide + 0x801f000 && s0 <= self.slide + 0x8026000) {
                 if (RouteBVtableHit(w[0], kRouteBVtableResource, self.slide)) {
                     [chaseResources addObject:tn];
@@ -2341,17 +2356,13 @@ typedef struct {
             // BAIL-SLOT'd, and the bad container swallowed the task-scan
             // fallback). Probe: 2+ plausible+aligned nodes in the first 32
             // slots, else keep classifying.
-            uint64_t slots0 = RouteBStripPAC(w[0]);
-            uint64_t mask0 = w[1] & 0xffffffffULL;
-            // beta134: PROBE BUDGET 16. Chain-0501: seq hit 12288+ --
-            // ~210 targets looked container-shaped before the commit and
-            // each burned a 32-slot probe (~6.8k reads, the mystery bulk
-            // of the pass). The container commits at chase[1] on every
-            // clean boot; 16 failed probes are plenty.
-            static NSUInteger sProbeBudget = 16;
-            if (!chaseSlots && sProbeBudget > 0 && mask0 > 0 &&
-                mask0 < 0x100000 && RouteBPointerPlausible(slots0)) {
-                sProbeBudget -= 1;
+            uint64_t slots0 = slotsE;
+            uint64_t mask0 = maskE;
+            // beta134/136: PROBE BUDGET 8 (the container commits at
+            // chase[1] on every clean boot; failed probes are 32 reads
+            // each).
+            if (shapedE) {
+                sProbeBudgetE -= 1;
                 // beta89: dump every node the probe sees (offset+value) --
                 // beta88 only counted, and the good nodes live past mask=1.
                 NSUInteger goodNodes = 0;
