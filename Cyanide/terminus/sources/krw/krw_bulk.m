@@ -3452,6 +3452,8 @@ typedef struct {
             // resource vtable moved), (2) sweep the 8 heapObj zones too
             // (the kext registration objects -- the OSValueObject<
             // ANEProgramResource*> is most plausibly reachable from them).
+            // beta163: VTHIT-REGION counter (capped at 32 emits).
+            __block NSUInteger vthitRegions = 0;
             void (^zweep)(const char *, uint64_t, uint64_t) =
                 ^(const char *name, uint64_t base, uint64_t half) {
                     NSUInteger zhits = 0;
@@ -3497,6 +3499,20 @@ typedef struct {
                                                  1000.0)
                                                   stats:&zst];
                             }
+                        } else if (z0 >= self.slide + 0x801f000 &&
+                            z0 <= self.slide + 0x8026000 &&
+                            vthitRegions < 32) {
+                            // beta163: VTHIT-REGION -- any stripped pointer
+                            // into the ANE vtable region (the DFS
+                            // VTABLE-ZONE range), not just the 44 stored
+                            // family vptrs. Rules out blindness to PAC'd
+                            // or subclass vptrs outside the family table.
+                            vthitRegions += 1;
+                            [self routeBCrumb:[NSString stringWithFormat:
+                                @"ROUTE-B %@ ZSWEEP VTHIT-REGION %s obj=%@ "
+                                "vptr=%@ reg=0x%llx", tag, name,
+                                KRWHex64(za), KRWHex64(zw),
+                                (unsigned long long)(z0 - self.slide)]];
                         }
                         zi += 1;
                         if ((zi & 255) == 0)
@@ -3507,8 +3523,9 @@ typedef struct {
                                 (unsigned long)zhits]];
                     }
                     [self routeBCrumb:[NSString stringWithFormat:
-                        @"ROUTE-B %@ ZSWEEP done %s zhits=%lu", tag, name,
-                        (unsigned long)zhits]];
+                        @"ROUTE-B %@ ZSWEEP done %s zhits=%lu regions=%lu",
+                        tag, name, (unsigned long)zhits,
+                        (unsigned long)vthitRegions]];
                 };
             zweep("container", chaseContainerObj, 0x1000);
             for (NSUInteger hi = 0; hi < gRouteBHeapN; hi += 1)
