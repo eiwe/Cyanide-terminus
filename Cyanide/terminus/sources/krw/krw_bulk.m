@@ -2023,6 +2023,61 @@ typedef struct {
             [self emit:[NSString stringWithFormat:
             @"                ROUTE-B %@ chase regions (2MB): %@", tag, top]];
         }
+        // beta91: ONE MORE HOP. The beta90 dump decoded the table layers:
+        //   - the slots array (chaseSlots) holds PAC-signed pointers into
+        //     the 0xfe0047e... region (in-object offsets, not headers);
+        //   - the 0xfe240c1d... record family (stride 0x20) is
+        //     {PAC(slots), counter, PAC(value @ 0xfe00443-446 region), 0,
+        //      PAC(slots), ...} -- registration entries for that table.
+        // Dump the slot targets and the record value pointers, vtable/name
+        // check each. ~1500 reads.
+        if (chaseSlots) {
+            NSMutableSet<NSNumber *> *hopSeen = [NSMutableSet set];
+            NSUInteger hopDumped = 0;
+            // 1. slot table targets.
+            for (uint64_t hslot = 0; hslot < 64; hslot += 1) {
+                uint64_t raw = 0;
+                if (![self routeBReadQword:chaseSlots + hslot * 8
+                                    value:&raw]) continue;
+                uint64_t t = RouteBStripPAC(raw);
+                if (!RouteBPointerPlausible(t)) continue;
+                NSNumber *key = @(t);
+                if ([hopSeen containsObject:key]) continue;
+                [hopSeen addObject:key];
+                if (hopDumped >= 40) break;
+                hopDumped += 1;
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ hop-slot[%llu]=%@", tag,
+                    (unsigned long long)hslot, KRWHex64(t)]];
+                uint64_t hit = [self routeBCheckANEObject:t tag:tag];
+                if (hit && !uc) uc = hit;
+            }
+            // 2. record-family value pointers: any target whose +0 strips
+            //    to chaseSlots is a record; its +0x10 is the value.
+            for (NSNumber *tn in targets) {
+                if (hopDumped >= 72) break;
+                uint64_t t = tn.unsignedLongLongValue;
+                uint64_t w0 = 0, w10 = 0;
+                [self routeBReadQword:t value:&w0];
+                [self routeBReadQword:t + 0x10 value:&w10];
+                if (RouteBStripPAC(w0) != chaseSlots) continue;
+                uint64_t val = RouteBStripPAC(w10);
+                if (!RouteBPointerPlausible(val)) continue;
+                NSNumber *key = @(val);
+                if ([hopSeen containsObject:key]) continue;
+                [hopSeen addObject:key];
+                hopDumped += 1;
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ hop-val[%lu] rec=%@ val=%@", tag,
+                    (unsigned long)hopDumped, KRWHex64(t),
+                    KRWHex64(val)]];
+                uint64_t hit = [self routeBCheckANEObject:val tag:tag];
+                if (hit && !uc) uc = hit;
+            }
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ hops done dumped=%lu uc=%@", tag,
+                (unsigned long)hopDumped, uc ? KRWHex64(uc) : @"(none)"]];
+        }
         // beta90: dump the object shared via +0x08 by the target family
         // (beta89: every 0xfe1d3df1xxx target had +08 = one constant
         // object) and the slots table neighbourhood -- the table's
