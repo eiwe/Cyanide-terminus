@@ -1253,6 +1253,11 @@ static NSUInteger gRouteBRec18N = 0;
 // band per the kext trace's programLoadFromMachoFile heap).
 static uint64_t gRouteBHeapB[16];
 static NSUInteger gRouteBHeapBN = 0;
+// beta144: the raw-heap qwords of the container+0x600 record array
+// (chain-0635: +0x618/0x638/0x698/0x6d8/0x6f8/0x738 = 0xfe1e40... band;
+// the record's OWN zone, never chased).
+static uint64_t gRouteBRecHeap[32];
+static NSUInteger gRouteBRecHeapN = 0;
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
 static const NSUInteger kRouteBMaxRepairs    = 64;
@@ -2976,6 +2981,13 @@ typedef struct {
                     [self emit:[NSString stringWithFormat:
                         @"ROUTE-B %@ cnode +0x%03zx=%@", tag, off,
                         KRWHex64(w)]];
+                // beta144: collect the raw heap qwords (band fd00-feff,
+                // not PAC'd -- the PAC'd ones have high bits set).
+                if (RouteBPointerPlausible(w) &&
+                    ((w >> 32) & 0xffff) >= 0xfd00 &&
+                    ((w >> 32) & 0xffff) <= 0xfeff &&
+                    gRouteBRecHeapN < 32)
+                    gRouteBRecHeap[gRouteBRecHeapN++] = w;
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ cnode dump done", tag]];
@@ -3154,6 +3166,10 @@ typedef struct {
             // per the kext trace). Sweep each +/-0x400.
             for (NSUInteger bi = 0; bi < gRouteBHeapBN; bi += 1)
                 zweep("heapb", gRouteBHeapB[bi], 0x400);
+            // beta144: the record array's raw heap objects (the record's
+            // own zone). Sweep each +/-0x200.
+            for (NSUInteger hi = 0; hi < gRouteBRecHeapN; hi += 1)
+                zweep("recheap", gRouteBRecHeap[hi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECSWEEP done nb=%lu", tag,
                 (unsigned long)gRouteBHeapBN]];
