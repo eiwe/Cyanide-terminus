@@ -1375,11 +1375,18 @@ static void routeBDbgWriteR(void) {
     routeBDbgAddr = address;
     routeBDbgSeq += 1;
     // beta127: EVERY read writes a line (write() to page cache is ~2us;
-    // fsync every 32nd). The freeze is inside the hop-target content
-    // dump (chain-0349: last crumb hop-slot 16 @seq 2189, last R @2176,
-    // next boundary 2240 never reached -- reads 2190-2239 = hops 17-20
-    // content). Per-read lines name the exact hang address.
+    // fsync every 32nd).
     routeBDbgWriteR();
+    // beta129: read-milestone crumb every 512 reads. Chain-0410: the
+    // path did 8.6k reads (seq 2662 -> 11264+) after the chase-done
+    // crumb with NO crumb in between -- heap-scan and XTASK are both
+    // !chaseSlots-guarded, so the mystery 8.6k reads are in some other
+    // crumb-less stretch. Milestones map it.
+    if ((routeBDbgSeq % 512) == 0) {
+        [self routeBCrumb:[NSString stringWithFormat:
+            @"ROUTE-B %@ R-milestone seq=%llu addr=%@", tag,
+            (unsigned long long)routeBDbgSeq, KRWHex64(address)]];
+    }
     if (![self readAtAddress:address output:&word size:sizeof(word)
                        error:NULL]) {
         return NO;
