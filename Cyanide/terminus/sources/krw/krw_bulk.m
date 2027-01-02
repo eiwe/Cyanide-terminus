@@ -2273,7 +2273,7 @@ typedef struct {
                     if (cw)
                         [self emit:[NSString stringWithFormat:
                             @"ROUTE-B %@ RECQ rec=+0x%03zx f=%02zx +%02zx=%@",
-                            tag, off, j, k * 8, KRWHex64(cw)]]];
+                            tag, off, j, k * 8, KRWHex64(cw)]];
                 }
             }
         }
