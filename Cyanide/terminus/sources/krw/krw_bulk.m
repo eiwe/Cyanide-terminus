@@ -1258,37 +1258,54 @@ volatile uint64_t routeBDbgAddr = 0;
 volatile uint64_t routeBDbgSeq  = 0;
 volatile uint64_t routeBDbgPhase = 0;
 static pthread_t routeBDbgTidG;
+static int routeBDbgFd = -1;
+
+static void *routeBDbgThread(void *arg);
+
+static void routeBDbgOpenFd(void) {
+    if (routeBDbgFd >= 0) return;
+    NSString *docs = NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *p = [docs stringByAppendingPathComponent:@"routeB-dbg.log"];
+    routeBDbgFd = open(p.fileSystemRepresentation,
+                       O_WRONLY | O_CREAT | O_TRUNC, 0644);
+}
 
 static void routeBDbgStart(void) {
+    routeBDbgOpenFd();   // beta120: open at path start, like the sidecar
     pthread_create(&routeBDbgTidG, NULL, routeBDbgThread, NULL);
 }
 
+// beta120: unconditional heartbeat every 50 ms (proves the watchdog is
+// ALIVE even when seq/phase stop changing) + change lines, fsync every 32
+// heartbeats for reboot durability.
 static void *routeBDbgThread(void *arg) {
     (void)arg;
-    int fd = -1;
     uint64_t lastSeq = 0, lastPhase = 0;
+    uint64_t tick = 0;
     for (;;) {
-        usleep(2000);
+        usleep(50000);
+        tick += 1;
         uint64_t s = routeBDbgSeq, p = routeBDbgPhase, a = routeBDbgAddr;
-        if (s == lastSeq && p == lastPhase) continue;
-        lastSeq = s; lastPhase = p;
-        if (fd < 0) {
-            NSString *docs = NSSearchPathForDirectoriesInDomains(
-                NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-            NSString *p2 = [docs stringByAppendingPathComponent:
-                                         @"routeB-dbg.log"];
-            fd = open(p2.fileSystemRepresentation,
-                      O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        }
+        int fd = routeBDbgFd;
         if (fd < 0) continue;
-        char buf[128];
-        int n = snprintf(buf, sizeof(buf),
-                         "dbg seq=%llu phase=%llu addr=%#llx\n",
+        char buf[160];
+        int n;
+        int changed = (s != lastSeq || p != lastPhase);
+        if (changed) { lastSeq = s; lastPhase = p; }
+        if (changed || (tick % 4) == 0) {
+            n = snprintf(buf, sizeof(buf),
+                         "%s tick=%llu seq=%llu phase=%llu addr=%#llx\n",
+                         changed ? "dbg" : "hb",
+                         (unsigned long long)tick,
                          (unsigned long long)s,
                          (unsigned long long)p,
                          (unsigned long long)a);
-        ssize_t off = 0;
-        while (off < n) off += write(fd, buf + off, (size_t)n - (size_t)off);
+            ssize_t off = 0;
+            while (off < n)
+                off += write(fd, buf + off, (size_t)n - (size_t)off);
+            if ((tick % 32) == 0) fsync(fd);
+        }
     }
     return NULL;
 }
@@ -1342,11 +1359,15 @@ static void *routeBDbgThread(void *arg) {
     if (finalFd >= 0) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
-        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] %s\n",
+        // beta120: the crumb line carries the path's read seq/last address
+        // -- at the freeze crumb this names the last successful read.
+        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] seq=%llu addr=%#llx %s\n",
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 86400) / 3600,
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 3600) / 60,
             (unsigned long long)(tv.tv_sec + 2209161600ULL) % 60,
-            (long)(tv.tv_usec / 1000), line.UTF8String];
+            (long)(tv.tv_usec / 1000),
+            (unsigned long long)routeBDbgSeq,
+            (unsigned long long)routeBDbgAddr, line.UTF8String];
         const char *b = stamped.UTF8String;
         ssize_t off = 0;
         while (off < (ssize_t)strlen(b))
