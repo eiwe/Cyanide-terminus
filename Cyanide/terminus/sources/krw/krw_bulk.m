@@ -2391,7 +2391,13 @@ typedef struct {
     //    objects, and the committed container kept skipping the task scan
     //    (+ its beta86 2-hop dive) every single run. Task scan is ~30 ms
     //    now; always run it.
-    if (anedProc && !uc) {
+    // beta103: the struct dump + task sweep is 3/3 deterministic carrier
+    // death (chains 222600/222831/223521: first qword emits, the read at
+    // +0x008 stalls the socket, fuse panics ~25 s later) while XTASK and
+    // the window chase already cover this ground with zero yield. Skip it
+    // entirely when the container committed -- run it only as a container
+    // miss last resort.
+    if (anedProc && !uc && !chaseSlots) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ struct dump start proc=%@", tag, KRWHex64(anedProc)]];
         for (NSUInteger off = 0; off <= 0x400; off += 8) {
@@ -2706,6 +2712,11 @@ typedef struct {
     if (slotEnd > 4096) slotEnd = 4096;
     for (uint64_t slot = 0; slot <= slotEnd; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
+        if ((slot & 511) == 511) {
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ walk progress slot=%llu nodes=%lu", tag,
+                (unsigned long long)slot, (unsigned long)nodeCount]];
+        }
         if (!node) continue;
         // beta87 Law-2/4/5 gate (panic 185522: copy_validate 162944 family
         // -- a torn slot value 0xffffdb52... passed ungated, the carrier
