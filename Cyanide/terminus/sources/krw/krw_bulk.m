@@ -1310,10 +1310,29 @@ static void *routeBDbgThread(void *arg) {
     return NULL;
 }
 
+// beta121: the PATH thread writes its own evidence. The watchdog thread
+// never wrote a line in two runs (beta119/120: routeB-dbg.log stayed 0
+// bytes with the fd pre-opened and heartbeats unconditional -- pthread_create
+// from this context or the thread's first write() wedged). Every 64th read
+// now raw-writes a 16-byte line from the path thread itself (no fsync; the
+// loop's poll pulls read the page cache inside the +24 s panic window).
+static void routeBDbgWriteR(void) {
+    if (routeBDbgFd < 0) return;
+    char buf[64];
+    int n = snprintf(buf, sizeof(buf), "R seq=%llu addr=%#llx\n",
+                     (unsigned long long)routeBDbgSeq,
+                     (unsigned long long)routeBDbgAddr);
+    if (n <= 0) return;
+    ssize_t off = 0;
+    while (off < n)
+        off += write(routeBDbgFd, buf + off, (size_t)n - (size_t)off);
+}
+
 - (BOOL)routeBReadQword:(uint64_t)address value:(uint64_t *)out {
     uint64_t word = 0;
     routeBDbgAddr = address;
     routeBDbgSeq += 1;
+    if ((routeBDbgSeq & 63) == 0) routeBDbgWriteR();
     if (![self readAtAddress:address output:&word size:sizeof(word)
                        error:NULL]) {
         return NO;
@@ -2121,6 +2140,13 @@ typedef struct {
         // slot moved. Chase the record's field 4 (slot-band object) and
         // field 2 (meta pointer): dump +0..0x38 + vtable/name check each.
         for (size_t off = 0x1000; off <= 0x1600; off += 0x28) {
+            // beta121: crumb every 8 records -- the rec-chase block had
+            // no crumb and chain-0302xx froze right here (+2 ms after
+            // window chase, between the window-chase and rec-chase-done
+            // crumbs).
+            if (((off - 0x1000) / 0x28) % 8 == 0)
+                [self routeBCrumb:[NSString stringWithFormat:
+                    @"ROUTE-B %@ rec-chase +0x%03zx", tag, off]];
             uint64_t meta = 0, slotObj = 0;
             [self routeBReadQword:winLo + off + 0x10 value:&meta];
             [self routeBReadQword:winLo + off + 0x20 value:&slotObj];
@@ -2141,8 +2167,9 @@ typedef struct {
                             @"ROUTE-B %@ rec[%lu] +%02zx=%@", tag,
                             (unsigned long)i, j * 8, KRWHex64(hw)]];
                 }
-                uint64_t hit = [self routeBCheckANEObject:obj tag:tag];
-                if (hit && !uc) uc = hit;
+                // beta121: checkANEObject REMOVED (records decoded in
+                // beta95; zero uc yield; 78 isa walks of reads+malloc in
+                // the bomb zone).
             }
         }
         [self routeBCrumb:[NSString stringWithFormat:
