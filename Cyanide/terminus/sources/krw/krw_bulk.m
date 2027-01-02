@@ -1905,6 +1905,40 @@ typedef struct {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ window chase %lu targets (%lu read-fails)", tag,
             (unsigned long)targets.count, (unsigned long)winFails]];
+        // beta95: the bake-target records. win+0x1000.. holds 0x28-stride
+        // records {heapObj(0xfe240c1b..), winSelf, metaPtr(0xfe1e40..),
+        // counter, PAC(slotObj @0xfe0047ea..)}. The smeared slot (win+0x258)
+        // reads ZERO in the beta94 boot -- the bomb may be unarmed or the
+        // slot moved. Chase the record's field 4 (slot-band object) and
+        // field 2 (meta pointer): dump +0..0x38 + vtable/name check each.
+        for (size_t off = 0x1000; off <= 0x1600; off += 0x28) {
+            uint64_t meta = 0, slotObj = 0;
+            [self routeBReadQword:winLo + off + 0x10 value:&meta];
+            [self routeBReadQword:winLo + off + 0x20 value:&slotObj];
+            uint64_t metaS = RouteBStripPAC(meta);
+            uint64_t slotS = RouteBStripPAC(slotObj);
+            if (!RouteBPointerPlausible(metaS) || !RouteBPointerPlausible(slotS))
+                continue;
+            [self emit:[NSString stringWithFormat:
+                @"ROUTE-B %@ rec +0x%03zx meta=%@ slot=%@", tag, off,
+                KRWHex64(metaS), KRWHex64(slotS)]];
+            for (NSUInteger i = 0; i < 2; i += 1) {
+                uint64_t obj = i ? slotS : metaS;
+                for (size_t j = 0; j < 8; j += 1) {
+                    uint64_t hw = 0;
+                    [self routeBReadQword:obj + j * 8 value:&hw];
+                    if (hw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ rec[%lu] +%02zx=%@", tag,
+                            (unsigned long)i, j * 8, KRWHex64(hw)]];
+                }
+                uint64_t hit = [self routeBCheckANEObject:obj tag:tag];
+                if (hit && !uc) uc = hit;
+            }
+        }
+        [self routeBCrumb:[NSString stringWithFormat:
+            @"ROUTE-B %@ rec-chase done uc=%@", tag,
+            uc ? KRWHex64(uc) : @"(none)"]];
         NSUInteger classified = 0;
         for (NSNumber *tn in targets) {
             // beta90: 64 -> 300. The beta89 run hit the cap before the
