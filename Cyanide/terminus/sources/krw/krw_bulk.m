@@ -3879,6 +3879,20 @@ typedef struct {
                         [self routeBCrumb:[NSString stringWithFormat:
                             @"ROUTE-B %@ ANEPRE chase done nodes=%lu",
                             tag, (unsigned long)chqn]];
+                        // beta175: REGZONE sweeps -- ANEPRE[1] is the
+                        // 0x88-counter registry entry and ANEPRE[2] is
+                        // the node that BACK-REFERENCES the container
+                        // (PAC'd -> container, twice) -- both in the
+                        // 0xfe29d6 band this boot (0xfe1d3d last boot).
+                        // Sweep +/-0x40000 around each (64 pages each):
+                        // if the ANE program resource lives in this
+                        // registry zone, a VTHIT will fire.
+                        if (RouteBPointerPlausible(pre[1]))
+                            zweep("regzone1",
+                                pre[1] & ~0xfffULL, 0x40000);
+                        if (RouteBPointerPlausible(pre[2]))
+                            zweep("regzone2",
+                                pre[2] & ~0xfffULL, 0x40000);
                     }
                     uint64_t wnext = 0;
                     [self routeBReadQword:cur value:&wnext];
