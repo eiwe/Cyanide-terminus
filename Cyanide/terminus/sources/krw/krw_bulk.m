@@ -1293,6 +1293,20 @@ static NSUInteger gRouteBRecValN = 0;
 // but the collector only sees the chase TARGETS). Collect here.
 static uint64_t gRouteBRecVal3[32];
 static NSUInteger gRouteBRecVal3N = 0;
+// beta150: the heapObj +0x08/+0x28/+0x20 next objects (RECQ: heapObj+08
+// = 0xfffffe260a05f300 shared by both records; +28 = 0xfffffe260a04ae00;
+// +20 = 0xfffffe203e253a60 -- the registration list's next/prev).
+// NEVER swept.
+static uint64_t gRouteBRecVal4[32];
+static NSUInteger gRouteBRecVal4N = 0;
+static void RouteBCollectRecVal4(uint64_t v) {
+    if (!RouteBPointerPlausible(v)) return;
+    uint64_t band = (v >> 32) & 0xffff;
+    if (band < 0xfd00 || band > 0xfeff) return;
+    for (NSUInteger i = 0; i < gRouteBRecVal4N; i += 1)
+        if (gRouteBRecVal4[i] == v) return;
+    if (gRouteBRecVal4N < 32) gRouteBRecVal4[gRouteBRecVal4N++] = v;
+}
 static void RouteBCollectRecVal3(uint64_t v) {
     if (!RouteBPointerPlausible(v)) return;
     uint64_t band = (v >> 32) & 0xffff;
@@ -2429,6 +2443,8 @@ typedef struct {
                 for (size_t k = 1; k < 7; k += 1) {
                     uint64_t cw = 0;
                     [self routeBReadQword:t + k * 8 value:&cw];
+                    // beta150: collect the heapObj next/prev objects.
+                    RouteBCollectRecVal4(cw);
                     if (cw)
                         [self emit:[NSString stringWithFormat:
                             @"ROUTE-B %@ RECQ rec=+0x%03zx f=%02zx +%02zx=%@",
@@ -3274,6 +3290,15 @@ typedef struct {
                 zweep("rec3", gRouteBRecVal3[vi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ REC3SWEEP done", tag]];
+            // beta150: the heapObj next/prev objects (the registration
+            // list). Sweep each +/-0x200.
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ REC4SWEEP start n=%lu", tag,
+                (unsigned long)gRouteBRecVal4N]];
+            for (NSUInteger vi = 0; vi < gRouteBRecVal4N; vi += 1)
+                zweep("rec4", gRouteBRecVal4[vi], 0x200);
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ REC4SWEEP done", tag]];
             // beta145: the 0xfe2513 window band (the program-load heap per
             // the kext trace). Sweep the first 16 distinct objects, each
             // +/-0x100 (256 reads each = 4k total).
