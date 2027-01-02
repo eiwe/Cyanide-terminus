@@ -1181,6 +1181,20 @@ static const NSTimeInterval kRouteBPassBudgetSeconds = 22.0;
 static uint64_t RouteBStripPAC(uint64_t value) {
     uint64_t low = value & 0x0000ffffffffffffULL;
     if (low & (1ULL << 47)) low |= 0xffff000000000000ULL;
+    // beta102 (chain-221521): PAC-signed payloads in this build can LOSE
+    // bit47 -- the node-walk slots (0x00007e00399b61ac) and half the
+    // container record values (0x44b37e30b0096520) come back with band
+    // 0x7d..0x7f and bit47 clear, so the old sign-extension missed them
+    // and every gate (IsKernelVA/PointerPlausible) rejected the REAL
+    // pointers. Restore bit47 + top-16 for band16 in [0x7d00,0x7fff]
+    // (canonical kernel/heap band 0xfd00..0xffff after the fix). Data
+    // that isn't a pointer (counters, fileoff encodings) has small
+    // band16 and is untouched; everything is re-gated downstream.
+    else {
+        uint64_t band16 = (low >> 32) & 0xffffULL;
+        if (band16 >= 0x7d00ULL && band16 <= 0x7fffULL)
+            low |= 0xffff800000000000ULL;
+    }
     return low;
 }
 
@@ -2617,20 +2631,31 @@ typedef struct {
                 // (can be odd / 4 mod 8); align the dump base to 8 so no
                 // read straddles a zone object boundary (Law 4).
                 uint64_t valBase = (val - 0x40) & ~0x7ULL;
+                NSUInteger valNonzero = 0, valFailed = 0;
                 for (size_t j = 0; j < 16; j += 1) {
                     uint64_t hw = 0;
                     uint64_t a = valBase + j * 8;
-                    if (hw)
+                    // beta102: restore the read the beta101c edit dropped
+                    // (chain-221521's val dumps were empty because this
+                    // line was missing -- not because the band was zero).
+                    if (![self routeBReadQword:a value:&hw]) valFailed += 1;
+                    if (hw) {
+                        valNonzero += 1;
                         [self emit:[NSString stringWithFormat:
                             @"ROUTE-B %@ val[%lu] %+03zx=%@", tag,
                             (unsigned long)valDumped,
                             (ssize_t)(a - val), KRWHex64(hw)]];
+                    }
                     if (RouteBANEVtableRegion(hw, self.slide))
                         [self emit:[NSString stringWithFormat:
                             @"ROUTE-B %@ val[%lu] VT-REG at %+03zx v=%@", tag,
                             (unsigned long)valDumped,
                             (ssize_t)(a - val), KRWHex64(hw)]];
                 }
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ val[%lu] rec=+0x%03zx val=%@ nz=%lu fl=%lu",
+                    tag, (unsigned long)valDumped, off, KRWHex64(val),
+                    (unsigned long)valNonzero, (unsigned long)valFailed]];
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ val-chase done dumped=%lu", tag,
@@ -2674,7 +2699,11 @@ typedef struct {
     // beta89: the chased container's mask field is unreliable (static table,
     // mask=1) while the probe found real nodes at slots 2..31 -- walk
     // max(mask, 31).
-    const uint64_t slotEnd = mask > 31 ? mask : 31;
+    // beta102: mask can be garbage (chain-221521: mask=196612 -> ~196k
+    // slot reads of fuse exposure). The probe's real nodes sat <=31;
+    // cap the walk at 4096 slots.
+    uint64_t slotEnd = mask > 31 ? mask : 31;
+    if (slotEnd > 4096) slotEnd = 4096;
     for (uint64_t slot = 0; slot <= slotEnd; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
         if (!node) continue;
