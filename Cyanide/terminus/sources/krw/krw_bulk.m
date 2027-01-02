@@ -1317,6 +1317,17 @@ static void *routeBDbgThread(void *arg) {
 // now raw-writes a 16-byte line from the path thread itself (no fsync; the
 // loop's poll pulls read the page cache inside the +24 s panic window).
 static void routeBDbgWriteR(void) {
+    // beta122: LAZY OPEN, the sidecar's proven pattern. beta121's
+    // path-start open (routeBDbgOpenFd via pthread_once) left routeBDbgFd
+    // -1 (chain-0313: 0-byte dbg file despite seq>1100 and the path
+    // cruising past every 64-read boundary). Open on first use here.
+    if (routeBDbgFd < 0) {
+        NSString *docs = NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *p = [docs stringByAppendingPathComponent:@"routeB-dbg.log"];
+        routeBDbgFd = open(p.fileSystemRepresentation,
+                           O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
     if (routeBDbgFd < 0) return;
     char buf[64];
     int n = snprintf(buf, sizeof(buf), "R seq=%llu addr=%#llx\n",
@@ -1380,13 +1391,13 @@ static void routeBDbgWriteR(void) {
         gettimeofday(&tv, NULL);
         // beta120: the crumb line carries the path's read seq/last address
         // -- at the freeze crumb this names the last successful read.
-        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] seq=%llu addr=%#llx %s\n",
+        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] seq=%llu addr=%#llx dbgfd=%d %s\n",
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 86400) / 3600,
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 3600) / 60,
             (unsigned long long)(tv.tv_sec + 2209161600ULL) % 60,
             (long)(tv.tv_usec / 1000),
             (unsigned long long)routeBDbgSeq,
-            (unsigned long long)routeBDbgAddr, line.UTF8String];
+            (unsigned long long)routeBDbgAddr, routeBDbgFd, line.UTF8String];
         const char *b = stamped.UTF8String;
         ssize_t off = 0;
         while (off < (ssize_t)strlen(b))
