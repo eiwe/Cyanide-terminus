@@ -1365,17 +1365,21 @@ static void routeBDbgWriteR(void) {
         if (r <= 0) break;
         off += r;
     }
-    // beta126: FSYNC. The pull is disk-level (the sidecar is fsync'd per
-    // crumb and pulls fine at 25 KB; the never-fsynced dbg file pulls 0
-    // bytes despite dsize=1167/stable inode -- page-cache-only).
-    fsync(routeBDbgFd);
+    // beta126/127: FSYNC every 32nd write (the pull is disk-level; a
+    // page-cache-only file pulls 0 bytes). Loss window <= 32 reads.
+    if ((routeBDbgSeq & 31) == 0) fsync(routeBDbgFd);
 }
 
 - (BOOL)routeBReadQword:(uint64_t)address value:(uint64_t *)out {
     uint64_t word = 0;
     routeBDbgAddr = address;
     routeBDbgSeq += 1;
-    if ((routeBDbgSeq & 63) == 0) routeBDbgWriteR();
+    // beta127: EVERY read writes a line (write() to page cache is ~2us;
+    // fsync every 32nd). The freeze is inside the hop-target content
+    // dump (chain-0349: last crumb hop-slot 16 @seq 2189, last R @2176,
+    // next boundary 2240 never reached -- reads 2190-2239 = hops 17-20
+    // content). Per-read lines name the exact hang address.
+    routeBDbgWriteR();
     if (![self readAtAddress:address output:&word size:sizeof(word)
                        error:NULL]) {
         return NO;
