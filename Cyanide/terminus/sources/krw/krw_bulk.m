@@ -10,6 +10,7 @@
 #import <sys/time.h>
 #import <pthread.h>
 #import <errno.h>
+#import <sys/stat.h>
 #import <fcntl.h>
 
 // libproc.h is not on this target's header search path; proc_listallpids
