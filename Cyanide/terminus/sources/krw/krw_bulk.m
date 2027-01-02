@@ -2978,6 +2978,61 @@ typedef struct {
                     }
                 }
             }
+            // beta139: ZONE SWEEP. res=0 in every clean run: the slots
+            // table is the vtable region (nodes = code), the cnode-list
+            // fields are a string ("com.appl...") and another cnode record
+            // (chain-0603 CNODECAND). The container OBJECT (chaseContainer
+            // Obj, 0xfe004308... family) sits in a heap zone; sweep
+            // [obj-0x1000, obj+0x1000) and vtable-check every qword
+            // against kRouteBVtableResource. 1024 reads (~6 ms).
+            {
+                uint64_t zs = chaseContainerObj - 0x1000;
+                uint64_t ze = chaseContainerObj + 0x1000;
+                [self routeBCrumb:[NSString stringWithFormat:
+                    @"ROUTE-B %@ ZSWEEP start obj=%@ zhits=0", tag,
+                    KRWHex64(chaseContainerObj)]];
+                NSUInteger zhits = 0;
+                NSUInteger zi = 0;
+                for (uint64_t za = zs; za < ze; za += 8) {
+                    uint64_t zw = 0;
+                    [self routeBReadQword:za value:&zw];
+                    uint64_t z0 = RouteBStripPAC(zw);
+                    if (z0 >= self.slide + 0x801f000 &&
+                        z0 <= self.slide + 0x8026000 &&
+                        RouteBVtableHit(zw, kRouteBVtableResource,
+                                        self.slide)) {
+                        zhits += 1;
+                        [self routeBCrumb:[NSString stringWithFormat:
+                            @"ROUTE-B %@ ZSWEEP HIT#%lu obj=%@ vptr=%@",
+                            tag, (unsigned long)zhits, KRWHex64(za),
+                            KRWHex64(zw)]];
+                        for (size_t k = 0; k < 8; k += 1) {
+                            uint64_t kw = 0;
+                            [self routeBReadQword:za + k * 8 value:&kw];
+                            if (kw)
+                                [self emit:[NSString stringWithFormat:
+                                    @"ROUTE-B %@ zobj[%@] +%02zx=%@", tag,
+                                    KRWHex64(za), k * 8, KRWHex64(kw)]];
+                        }
+                        RouteBRepairStats zst;
+                        memset(&zst, 0, sizeof(zst));
+                        [self routeBScanResource:za tag:tag
+                                     startTicks:passStart
+                                    deadlineMs:(NSUInteger)
+                                        (kRouteBPassBudgetSeconds * 1000.0)
+                                          stats:&zst];
+                    }
+                    zi += 1;
+                    if ((zi & 255) == 0)
+                        [self routeBCrumb:[NSString stringWithFormat:
+                            @"ROUTE-B %@ ZSWEEP seq zi=%lu za=%@ zhits=%lu",
+                            tag, (unsigned long)zi, KRWHex64(za),
+                            (unsigned long)zhits]];
+                }
+                [self routeBCrumb:[NSString stringWithFormat:
+                    @"ROUTE-B %@ ZSWEEP done zhits=%lu", tag,
+                    (unsigned long)zhits]];
+            }
             // beta101: THE VALUE BAND. The container's record array
             // (+0x600.., 0x20-stride {PAC(slots), counter, PAC(val),
             // heapPtr}) holds values that are INTERIOR pointers into the
