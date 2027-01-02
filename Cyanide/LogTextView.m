@@ -161,23 +161,28 @@ static void live_log_open_if_needed(void) {
 // (chain + live). A wedged sync hangs the worker, never the pass.
 static pthread_t  log_flush_worker;
 static volatile int log_flush_worker_started = 0;
+static volatile int log_flush_worker_busy    = 0;
 static volatile int log_flush_pending_chain  = 0;
 static volatile int log_flush_pending_live   = 0;
 
-// beta107 (rev 2): the writer's per-line fprintf+fflush is ALSO on the pass
-// thread, and write() can wedge too (balance_dirty_pages / FS stall once the
-// bomb hits device I/O) -- chain-234015: the pass died at the XTASK crumb
-// with the fsync already off-thread. So the writer enqueues stamped lines
-// into this ring and touches NO file at all; the worker does every fprintf,
-// fflush, rotation and F_FULLFSYNC. 8192 x 2560 = 20 MB of BSS.
+// beta107 rev 3 -- DOUBLE-BUFFERED. rev 2 moved the file I/O to a worker but
+// kept it under log_mutex: once the stdio buffer fills, fprintf reaches
+// write() INSIDE the mutex, and a wedged write() (the bomb stalling device
+// I/O) blocks the pass's next crumb -- chain-234015 died at the XTASK crumb
+// exactly this way. rev 3: the writer appends to the CURRENT queue under the
+// mutex and touches no file; the worker swaps queues under the mutex
+// (microseconds) and does every fprintf/fflush/rotation/fsync OUTSIDE it --
+// the chain FILE gets a 1 MB stdio buffer so fprintf never reaches write().
+// Only the live-log mirror re-locks, per line (microsecond holds).
 #define LOG_Q_CAP 8192
-static char     log_q[LOG_Q_CAP][LOG_LINE_SIZE];
-static NSUInteger log_q_count = 0;
+#define LOG_Q_N   2
+static char     log_q[LOG_Q_N][LOG_Q_CAP][LOG_LINE_SIZE];   // 40 MB BSS
+static NSUInteger log_q_count[LOG_Q_N] = {0, 0};
+static int log_q_idx = 0;            // writer's queue; under log_mutex
 static uint64_t   log_q_drop  = 0;
+static char log_worker_stdio_buf[1 << 20];
 
 static void live_log_append(const char *stamped_line, bool sessionActive);
-
-static void *log_flush_worker_main(void *arg);
 
 static void log_flush_worker_start_locked(void) {
     // Caller holds log_mutex.
@@ -186,65 +191,81 @@ static void log_flush_worker_start_locked(void) {
         log_flush_worker_started = 1;
 }
 
-// Caller holds log_mutex. Writes queued lines to chain + live, batched.
-static void log_drain_queue_locked(void) {
-    NSUInteger n = log_q_count;
-    log_q_count = 0;
-    for (NSUInteger i = 0; i < n; i++) {
-        const char *l = log_q[i];
-        if (!l[0]) continue;
-        if (log_file) {
-            fprintf(log_file, "%s\n", l);
-            // After the run: stop the tail at its limit. The path is kept,
-            // so View Log and Share Log still find this session's file.
-            if (log_tail_limit_bytes > 0 && ftello(log_file) > log_tail_limit_bytes) {
-                fprintf(log_file, "# --- session tail limit reached; later output continues in live.log ---\n");
-                fflush(log_file);
-                fcntl(fileno(log_file), F_FULLFSYNC, 0);
-                fclose(log_file);
-                log_file = NULL;
-            }
+static void *log_flush_worker_main(void *arg);
+
+// Write both queues to the chain file inline (session end / flush /
+// run-finished). Caller holds log_mutex; blocking I/O is fine there.
+static void log_drain_inline_locked(void) {
+    for (int q = 0; q < LOG_Q_N; q++) {
+        for (NSUInteger i = 0; i < log_q_count[q]; i++) {
+            const char *l = log_q[q][i];
+            if (!l[0]) continue;
+            if (log_file) fprintf(log_file, "%s\n", l);
+            live_log_append(l, log_file != NULL);
         }
-        // Always mirror to the persistent live log so lines produced outside
-        // a chain session survive close and panic, not just the ring buffer.
-        live_log_append(l, log_file != NULL);
+        log_q_count[q] = 0;
     }
-    if (n) fflush(log_file ? log_file : live_log_file);
 }
 
 static void *log_flush_worker_main(void *arg) {
     (void)arg;
     for (;;) {
         uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-        FILE *chain = NULL, *live = NULL;
+        int qi = log_q_idx ^ 1;
+        NSUInteger n;
+        FILE *chain;
         uint64_t lastChain, lastLive, interval;
         int pendChain, pendLive;
+        log_flush_worker_busy = 1;
         pthread_mutex_lock(&log_mutex);
-        log_drain_queue_locked();          // all file I/O, off the pass thread
+        n = log_q_count[qi];
+        log_q_count[qi] = 0;
         chain = log_file;
-        live  = live_log_file;
         lastChain = log_last_fsync_ns;
         lastLive  = live_last_fsync_ns;
         interval  = log_fsync_interval_ns;
         pendChain = log_flush_pending_chain;
         pendLive  = log_flush_pending_live;
         pthread_mutex_unlock(&log_mutex);
+        for (NSUInteger i = 0; i < n; i++) {
+            const char *l = log_q[qi][i];
+            if (!l[0]) continue;
+            if (chain) fprintf(chain, "%s\n", l);   // no mutex; 1 MB buffer
+            pthread_mutex_lock(&log_mutex);
+            live_log_append(l, chain != NULL);
+            pthread_mutex_unlock(&log_mutex);
+        }
+        if (n && chain) fflush(chain);
+        // Tail limit: close the chain file at its limit (worker or session
+        // end owns the close; session end quiesces via busy first).
+        pthread_mutex_lock(&log_mutex);
+        if (chain && log_file == chain &&
+            log_tail_limit_bytes > 0 && ftello(chain) > log_tail_limit_bytes) {
+            fprintf(chain, "# --- session tail limit reached; later output continues in live.log ---\n");
+            fflush(chain);
+            fcntl(fileno(chain), F_FULLFSYNC, 0);
+            fclose(chain);
+            log_file = NULL;
+            chain = NULL;
+        }
+        pthread_mutex_unlock(&log_mutex);
         if (chain && (pendChain || nowNS - lastChain >= interval)) {
-            // fd may close under us (tail limit / session end) -> EBADF, fine.
+            // fd may close under us -> EBADF, fine.
             fcntl(fileno(chain), F_FULLFSYNC, 0);
             pthread_mutex_lock(&log_mutex);
             log_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
             log_flush_pending_chain = 0;
             pthread_mutex_unlock(&log_mutex);
         }
-        if (live && !chain &&
+        if (live_log_file && !log_file &&
             (pendLive || nowNS - lastLive >= LIVE_LOG_FSYNC_INTERVAL_NS)) {
-            fcntl(fileno(live), F_FULLFSYNC, 0);
+            fcntl(fileno(live_log_file), F_FULLFSYNC, 0);
             pthread_mutex_lock(&log_mutex);
             live_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
             log_flush_pending_live = 0;
             pthread_mutex_unlock(&log_mutex);
         }
+        log_flush_worker_busy = 0;
         usleep(10000);
     }
     return NULL;
@@ -328,9 +349,11 @@ static void log_write_raw_internal(const char *msg, int skipTimestamp) {
             // device I/O) hangs the worker, never the pass -- chains
             // 222600..234015 all died at the pass's current log line.
             if (stamped_line[0]) {
-                if (log_q_count < LOG_Q_CAP) {
-                    strlcpy(log_q[log_q_count], stamped_line, LOG_LINE_SIZE);
-                    log_q_count++;
+                int qi = log_q_idx;
+                if (log_q_count[qi] < LOG_Q_CAP) {
+                    strlcpy(log_q[qi][log_q_count[qi]], stamped_line,
+                            LOG_LINE_SIZE);
+                    log_q_count[qi]++;
                 } else if (log_q_drop < 0xffffffffULL) {
                     log_q_drop++;
                 }
@@ -543,6 +566,10 @@ static unsigned log_session_open(BOOL onlyIfNone) {
     }
     if (log_file) fclose(log_file);
     log_file = newFile;
+    // beta107: 1 MB stdio buffer so the worker's fprintf never reaches
+    // write() (a wedged write() must never touch the pass or the mutex).
+    setvbuf(log_file, log_worker_stdio_buf, _IOFBF,
+            sizeof(log_worker_stdio_buf));
     unsigned session = ++log_session_number;
     strlcpy(log_file_path_c, newPath.fileSystemRepresentation, sizeof(log_file_path_c));
     log_fsync_interval_ns = LOG_FSYNC_INTERVAL_NS;
@@ -644,9 +671,11 @@ unsigned log_session_begin_if_none(void) {
 }
 
 void log_session_end(void) {
+    for (int w = 0; w < 100 && log_flush_worker_busy; w++)
+        usleep(1000);          // let an in-flight worker drain finish
     pthread_mutex_lock(&log_mutex);
     if (log_file) {
-        log_drain_queue_locked();
+        log_drain_inline_locked();
         fflush(log_file);
         fcntl(fileno(log_file), F_FULLFSYNC, 0);   // final durability
         fclose(log_file);
@@ -664,7 +693,7 @@ void log_session_end(void) {
 // tail; the next log_session_begin() rotates it.
 void log_session_flush(void) {
     pthread_mutex_lock(&log_mutex);
-    log_drain_queue_locked();
+    log_drain_inline_locked();
     if (log_file) {
         fflush(log_file);
         fcntl(fileno(log_file), F_FULLFSYNC, 0);
@@ -679,7 +708,7 @@ void log_session_flush(void) {
 // The next log_session_begin() puts the run cadence back.
 static void log_session_run_finished_locked(void) {
     if (log_file) {
-        log_drain_queue_locked();
+        log_drain_inline_locked();
         fflush(log_file);
         fcntl(fileno(log_file), F_FULLFSYNC, 0);
         log_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
