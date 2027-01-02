@@ -2594,8 +2594,7 @@ typedef struct {
     // the heap discovery is a beta78-99 fallback that never paid. XTASK
     // (zero hits in every run since beta99) gets the same gate.
     static const BOOL kRouteBHeapDiscovery = NO;
-    if (anedProc && !uc && (!chaseSlots || kRouteBHeapDiscovery) &&
-        !chaseResources.count) {
+    if (anedProc && !uc && kRouteBHeapDiscovery && !chaseResources.count) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ heap-scan start center=%@ span=+-1MB", tag,
             KRWHex64(anedProc & ~0xfffffULL)]];
@@ -2760,7 +2759,7 @@ typedef struct {
     // next emit after read 3488 mallocs -> the SMEAR-corrupted zone hangs
     // it). Same guard disease as struct dump/DFS. Re-enable manually for
     // a forensic pass.
-    if (!uc && (!chaseSlots || kRouteBHeapDiscovery)) {
+    if (!uc && kRouteBHeapDiscovery) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ XTASK: vtable-region scan all procs", tag]];
         entry = [self routeBReadStrip:head + kRouteBProcListOff];
