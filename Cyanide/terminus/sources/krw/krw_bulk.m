@@ -1336,6 +1336,20 @@ static void RouteBCollectRecVal8(uint64_t v) {
         if (gRouteBRecVal8[i] == v) return;
     if (gRouteBRecVal8N < 64) gRouteBRecVal8[gRouteBRecVal8N++] = v;
 }
+// beta155: ALL plausible heap objects in win+0x0..0x2000 (the whole
+// window -- every field, every band). The win+0xb70 engine head, the
+// win+0x10xx record fields, the win+0x15xx tail. Sweep the first 48
+// each +/-0x100.
+static uint64_t gRouteBWinAll[48];
+static NSUInteger gRouteBWinAllN = 0;
+static void RouteBCollectWinAll(uint64_t v) {
+    if (!RouteBPointerPlausible(v)) return;
+    uint64_t band = (v >> 32) & 0xffff;
+    if (band < 0xfd00 || band > 0xfeff) return;
+    for (NSUInteger i = 0; i < gRouteBWinAllN; i += 1)
+        if (gRouteBWinAll[i] == v) return;
+    if (gRouteBWinAllN < 48) gRouteBWinAll[gRouteBWinAllN++] = v;
+}
 static void RouteBCollectRecVal7(uint64_t v) {
     if (!RouteBPointerPlausible(v)) return;
     uint64_t band = (v >> 32) & 0xffff;
@@ -2375,6 +2389,8 @@ typedef struct {
             // (any field, any band).
             if (off >= 0x1000 && off <= 0x1538)
                 RouteBCollectRecVal8(word);
+            // beta155: ALL plausible heap objects in the whole window.
+            RouteBCollectWinAll(word);
             uint64_t t = RouteBStripPAC(word);
             if (!RouteBPointerPlausible(t)) continue;
             // Skip pointers landing back in the image (window neighbourhood).
@@ -3413,6 +3429,16 @@ typedef struct {
                 zweep("rec8", gRouteBRecVal8[vi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ REC8SWEEP done", tag]];
+            // beta155: ALL plausible heap objects in the whole window
+            // (win+0x0..0x2000). Sweep the first 48 each +/-0x100.
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ WINALLSWEEP start n=%lu", tag,
+                (unsigned long)gRouteBWinAllN]];
+            for (NSUInteger vi = 0;
+                 vi < gRouteBWinAllN && vi < 48; vi += 1)
+                zweep("winall", gRouteBWinAll[vi], 0x100);
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ WINALLSWEEP done", tag]];
             // beta145: the 0xfe2513 window band (the program-load heap per
             // the kext trace). Sweep the first 16 distinct objects, each
             // +/-0x100 (256 reads each = 4k total).
