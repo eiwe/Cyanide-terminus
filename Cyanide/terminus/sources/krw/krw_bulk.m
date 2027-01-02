@@ -3072,9 +3072,6 @@ typedef struct {
                                 @"ROUTE-B %@ ZSWEEP VTHIT %s obj=%@ "
                                 "vptr=%@ vt=%s", tag, name, KRWHex64(za),
                                 KRWHex64(zw), vtname]];
-                            if (strcmp(vtname,
-                                       "OSValue<ANEProgramResource>") ==
-                                0) {
                             if (RouteBVtableHit(zw,
                                                 kRouteBVtableResource,
                                                 self.slide)) {
@@ -3104,7 +3101,6 @@ typedef struct {
                                                  1000.0)
                                                   stats:&zst];
                             }
-                        }
                         }
                         zi += 1;
                         if ((zi & 255) == 0)
