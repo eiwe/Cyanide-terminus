@@ -3037,6 +3037,14 @@ typedef struct {
             uc ? KRWHex64(uc) : @"(none)",
             (unsigned long)chaseResources.count,
             chaseSlots ? KRWHex64(chaseSlots) : @"(none)"]];
+        // beta166: 1200 ms settle after the chase -- the chase's late
+        // mapped stores (and the SMEAR bomb's) must land before the
+        // sweep reads. Same bound as the 25efc42 freeze settle. The
+        // carrier-victim panics (copyio.c:410 with the deterministic
+        // torn 0xfffffdecaa0b03f0 across two boots, zalloc.c:1258
+        // per-cpu, uipc_socket2.c:1768 sbflush) all fire on the first
+        // read after a store phase.
+        usleep(1200 * 1000);
     }
 
     // beta78: heap-band scan. Depth-4 DFS from anedProc visited 1312
@@ -3684,14 +3692,19 @@ typedef struct {
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECDF DFS start n=%lu", tag,
                 (unsigned long)gRouteBRecVal7N]];
-            for (NSUInteger di = 0; di < gRouteBRecVal7N; di += 1) {
+            // beta166: first 4 objects, visited cap 128, per-object
+            // budget (passStart was already >4 s old at this point, so
+            // the beta164 DFS budget-exhausted on every root -- a no-op).
+            for (NSUInteger di = 0;
+                 di < gRouteBRecVal7N && di < 4; di += 1) {
                 RouteBVisited dvis;
-                dvis.objs = malloc(sizeof(uint64_t) * 2048);
+                dvis.objs = malloc(sizeof(uint64_t) * 128);
                 dvis.count = 0;
-                dvis.cap = dvis.objs ? 2048 : 0;
+                dvis.cap = dvis.objs ? 128 : 0;
+                uint64_t dfsStart = mach_absolute_time();
                 uint64_t hit = [self routeBDFS:gRouteBRecVal7[di]
                                          depth:0 visited:&dvis
-                                        budget:passStart tag:tag];
+                                        budget:dfsStart tag:tag];
                 if (hit)
                     [self routeBCrumb:[NSString stringWithFormat:
                         @"ROUTE-B %@ RECDF DFS HIT obj=%@ -> %@", tag,
