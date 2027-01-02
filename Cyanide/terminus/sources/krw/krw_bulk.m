@@ -2567,7 +2567,13 @@ typedef struct {
                 [self routeBReadQword:cobj + off value:&n0];
                 [self routeBReadQword:cobj + off + 8 value:&n1];
                 uint64_t node = RouteBStripPAC(n0);
-                if (!RouteBIsKernelVA(node)) continue;
+                // beta101c: +0x668's first qword is a record counter
+                // (0x000X0007_00000001); stripped it looks like
+                // 0xffffc007... which passes IsKernelVA -> the walk read
+                // it and panicked copy_validate_kernel_addr
+                // (panic-full-214949 @copyio.c:410). Use the full
+                // Law-2/Law-4 gate (band + 8-alignment) instead.
+                if (!RouteBPointerPlausible(node)) continue;
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ cnode-list +0x%03zx n0=%@ n1=%@",
                     tag, off, KRWHex64(n0), KRWHex64(n1)]];
@@ -2607,10 +2613,13 @@ typedef struct {
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ val[%lu] rec=+0x%03zx val=%@", tag,
                     (unsigned long)valDumped, off, KRWHex64(val)]];
+                // beta101c: val-band values are interior pointers
+                // (can be odd / 4 mod 8); align the dump base to 8 so no
+                // read straddles a zone object boundary (Law 4).
+                uint64_t valBase = (val - 0x40) & ~0x7ULL;
                 for (size_t j = 0; j < 16; j += 1) {
                     uint64_t hw = 0;
-                    uint64_t a = val - 0x40 + j * 8;
-                    [self routeBReadQword:a value:&hw];
+                    uint64_t a = valBase + j * 8;
                     if (hw)
                         [self emit:[NSString stringWithFormat:
                             @"ROUTE-B %@ val[%lu] %+03zx=%@", tag,
