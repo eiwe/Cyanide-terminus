@@ -1257,6 +1257,11 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
 volatile uint64_t routeBDbgAddr = 0;
 volatile uint64_t routeBDbgSeq  = 0;
 volatile uint64_t routeBDbgPhase = 0;
+static pthread_t routeBDbgTidG;
+
+static void routeBDbgStart(void) {
+    pthread_create(&routeBDbgTidG, NULL, routeBDbgThread, NULL);
+}
 
 static void *routeBDbgThread(void *arg) {
     (void)arg;
@@ -1687,8 +1692,9 @@ typedef struct {
     uint64_t passStart = mach_absolute_time();
     // beta119: start the watchdog.
     static pthread_once_t routeBDbgOnce = PTHREAD_ONCE_INIT;
-    pthread_once(&routeBDbgOnce, ^{ pthread_create(&(pthread_t){0}, NULL,
-                                                    routeBDbgThread, NULL); });
+    static pthread_t routeBDbgTid;
+    pthread_once(&routeBDbgOnce, routeBDbgStart);
+    (void)routeBDbgTid;
     // Runtime VA = slide + link VA (the slide is defined against the link
     // image origin: panic #24 window 0xb887300 + 0x323d0000 = 0x3dc57300;
     // krw_bulk.m resolves control pointers the same way).
