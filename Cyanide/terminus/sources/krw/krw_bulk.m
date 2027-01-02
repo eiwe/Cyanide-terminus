@@ -3809,17 +3809,35 @@ typedef struct {
                         // band), [2]=a PAC'd node. Chase every plausible
                         // heap child of all 3, 2 levels deep, 3 children
                         // per node, dumping 7 words + inline name each.
-                        uint64_t chq[16];
+                        // beta179: vtable-aware BFS -- beta174 walked the
+                        // registry graph but only checked inline names.
+                        // 3 levels, 4 children/node, queue 32, PAC-stripped
+                        // children, and word0 of EVERY node checked against
+                        // the ANE vtable family: the ANEClientHints object
+                        // (ctor vptr 0x8024160) or any ANE-family object in
+                        // the registry graph gets NAMED on touch.
+                        uint64_t chq[32];
                         NSUInteger chqn = 0, chqi = 0;
                         for (int pi = 0; pi < 3; pi += 1)
                             if (RouteBPointerPlausible(pre[pi]) &&
-                                chqn < 16)
+                                chqn < 32)
                                 chq[chqn++] = pre[pi];
                         NSUInteger chlvl = 0;
-                        while (chqi < chqn && chlvl < 2) {
+                        while (chqi < chqn && chlvl < 3) {
                             NSUInteger lvlEnd = chqn;
                             while (chqi < lvlEnd) {
                                 uint64_t pt = chq[chqi++];
+                                uint64_t pw0 = 0;
+                                [self routeBReadQword:pt value:&pw0];
+                                const char *pvt =
+                                    RouteBANEVtableName(pw0, self.slide);
+                                if (pvt)
+                                    [self emit:[NSString stringWithFormat:
+                                        @"ROUTE-B %@ ANEPRE[%lu][%@] VTHIT"
+                                        " vt=%s w0=%@", tag,
+                                        (unsigned long)(chqi-1),
+                                        KRWHex64(pt), pvt,
+                                        KRWHex64(pw0)]];
                                 for (size_t j = 0; j < 7; j += 1) {
                                     uint64_t pw = 0;
                                     [self routeBReadQword:pt + j * 8
@@ -3853,9 +3871,9 @@ typedef struct {
                                         @"ROUTE-B %@ ANEPRE[%lu][%@] name='%s'",
                                         tag, (unsigned long)(chqi-1),
                                         KRWHex64(pt), pname]];
-                                // enqueue up to 3 plausible children
+                                // enqueue up to 4 plausible children
                                 NSUInteger kids = 0;
-                                for (size_t j = 0; j < 7 && kids < 3;
+                                for (size_t j = 0; j < 7 && kids < 4;
                                      j += 1) {
                                     uint64_t cw = 0;
                                     [self routeBReadQword:pt + j * 8
@@ -3863,7 +3881,7 @@ typedef struct {
                                     if (!RouteBPointerPlausible(cw))
                                         cw = RouteBStripPAC(cw);
                                     if (RouteBPointerPlausible(cw) &&
-                                        chqn < 16) {
+                                        chqn < 32) {
                                         BOOL dup = NO;
                                         for (NSUInteger q = 0; q < chqn;
                                              q += 1)
