@@ -8,6 +8,7 @@
 #import <string.h>
 #import <unistd.h>
 #import <sys/time.h>
+#import <pthread.h>
 #import <fcntl.h>
 
 // libproc.h is not on this target's header search path; proc_listallpids
@@ -1244,8 +1245,53 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
     return RouteBStripPAC(storedVptr) == slide + expectedLinkVA;
 }
 
+// beta119: WATCHDOG DEBUG GLOBALS. The freeze is a per-boot lottery
+// (window+0/11/21 ms/never) that stalls BOTH the path and the log worker
+// on their next syscall -- kernel I/O side. The path can't outrun it, so
+// catch it in the act: every carrier read stamps routeBDbgAddr/Seq, every
+// crumb stamps routeBDbgPhase, and a watchdog thread snapshots them to
+// Documents/routeB-dbg.log every 2 ms. On a freeze the dbg file shows the
+// exact stall address and whether the seq was still advancing (read stall)
+// or frozen (emit/malloc stall). No fsync: the autorun loop's poll pulls
+// read the PAGE CACHE well inside the +24 s panic window.
+volatile uint64_t routeBDbgAddr = 0;
+volatile uint64_t routeBDbgSeq  = 0;
+volatile uint64_t routeBDbgPhase = 0;
+
+static void *routeBDbgThread(void *arg) {
+    (void)arg;
+    int fd = -1;
+    uint64_t lastSeq = 0, lastPhase = 0;
+    for (;;) {
+        usleep(2000);
+        uint64_t s = routeBDbgSeq, p = routeBDbgPhase, a = routeBDbgAddr;
+        if (s == lastSeq && p == lastPhase) continue;
+        lastSeq = s; lastPhase = p;
+        if (fd < 0) {
+            NSString *docs = NSSearchPathForDirectoriesInDomains(
+                NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            NSString *p2 = [docs stringByAppendingPathComponent:
+                                         @"routeB-dbg.log"];
+            fd = open(p2.fileSystemRepresentation,
+                      O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        }
+        if (fd < 0) continue;
+        char buf[128];
+        int n = snprintf(buf, sizeof(buf),
+                         "dbg seq=%llu phase=%llu addr=%#llx\n",
+                         (unsigned long long)s,
+                         (unsigned long long)p,
+                         (unsigned long long)a);
+        ssize_t off = 0;
+        while (off < n) off += write(fd, buf + off, (size_t)n - (size_t)off);
+    }
+    return NULL;
+}
+
 - (BOOL)routeBReadQword:(uint64_t)address value:(uint64_t *)out {
     uint64_t word = 0;
+    routeBDbgAddr = address;
+    routeBDbgSeq += 1;
     if (![self readAtAddress:address output:&word size:sizeof(word)
                        error:NULL]) {
         return NO;
@@ -1266,6 +1312,7 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
 // write (the whole Route-B pass vanished from media). Crumbs mark phase
 // boundaries and walk progress; the last crumb on media pinpoints the stall.
 - (void)routeBCrumb:(NSString *)line {
+    routeBDbgPhase += 1;
     [self emit:line];
     log_force_flush();
     // beta114: PATH-OWNED CRASH-DURABLE SIDECAR. The worker-wedge forensics
@@ -1638,6 +1685,10 @@ typedef struct {
         return;
     }
     uint64_t passStart = mach_absolute_time();
+    // beta119: start the watchdog.
+    static pthread_once_t routeBDbgOnce = PTHREAD_ONCE_INIT;
+    pthread_once(&routeBDbgOnce, ^{ pthread_create(&(pthread_t){0}, NULL,
+                                                    routeBDbgThread, NULL); });
     // Runtime VA = slide + link VA (the slide is defined against the link
     // image origin: panic #24 window 0xb887300 + 0x323d0000 = 0x3dc57300;
     // krw_bulk.m resolves control pointers the same way).
