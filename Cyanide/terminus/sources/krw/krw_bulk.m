@@ -3530,6 +3530,15 @@ typedef struct {
             zweep("container", chaseContainerObj, 0x1000);
             for (NSUInteger hi = 0; hi < gRouteBHeapN; hi += 1)
                 zweep("heapobj", gRouteBHeapObjs[hi], 0x200);
+            // beta165: gate the whole legacy RECSWEEP sweep list (rec18
+            // .. recf3) behind kRouteBHeapDiscovery. The zones are
+            // formally excluded (zhits=0 + regions=0 in every run since
+            // beta139), the VTHIT-REGION audit ran on beta163, and the
+            // copyio.c:410 fuse family (185522, 103026, 104701) keeps
+            // taking reads in these zones. container + heapobj stay
+            // ungated (clean across dozens of boots); the RECDF DFS and
+            // the new exploration stay live.
+            if (kRouteBHeapDiscovery) {
             // beta142: RECSWEEP the rec[0]+0x18 raw heap objects.
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECSWEEP start n=%lu", tag,
@@ -3667,6 +3676,7 @@ typedef struct {
                 zweep("recf3", gRouteBRecF3[fi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECF3SWEEP done", tag]];
+            }  // kRouteBHeapDiscovery (legacy RECSWEEP sweeps)
             // beta164: DFS the win+0xb78/+0x1008/+0x1030 +8 objects (the
             // 0xfe0037-band kernel-heap objects, collected since beta153
             // but never walked). Shared passStart budget: routeBDFS gives
