@@ -2737,7 +2737,14 @@ typedef struct {
     // Lightweight: per proc, scan task+0..0x180; for each plausible
     // child read +0/+0x18 and vtreg-check only (~150 reads/proc, ~120 ms
     // total). On a hit, dump + run the heavy dive on that task.
-    if (!uc) {
+    // beta128: skip when the container committed. XTASK has run every
+    // pass since beta99 (268-464 procs) with ZERO uc hits, and the freeze
+    // lottery keeps landing HERE: chain-0357's per-read dbg pinned the
+    // hang to reads 2863->3488 = exactly the XTASK proc walk (the path's
+    // next emit after read 3488 mallocs -> the SMEAR-corrupted zone hangs
+    // it). Same guard disease as struct dump/DFS. Re-enable manually for
+    // a forensic pass.
+    if (!uc && !chaseSlots) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ XTASK: vtable-region scan all procs", tag]];
         entry = [self routeBReadStrip:head + kRouteBProcListOff];
