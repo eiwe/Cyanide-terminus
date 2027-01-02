@@ -1318,6 +1318,24 @@ static NSUInteger gRouteBRecVal6N = 0;
 // chase loop only vtable-checks +0. Collect them here.)
 static uint64_t gRouteBRecVal7[32];
 static NSUInteger gRouteBRecVal7N = 0;
+// beta154: the win+0x10xx +0x10 objects (win+0x1010/0x1038/0x1060/0x1088
+// = the 0xfe2518 band in chain-0815 -- the window array's +0x10 field
+// objects, NEVER swept; rec5 collected 0x1010/0x1038/0x1060/0x1088 but
+// the 0xfe2518 band differs from rec5's 0xfe2eb1 band -- rec5's
+// collector ran on the SAME offsets, so why missed? rec5 DID collect
+// 0xfe2eb1ee6f80 (chain-0800). chain-0815's 0x1010 = 0xfe25180840c0 --
+// rec5 should have it. Unless rec5's n=32 cap filled with earlier
+// offsets. Widen: collect ALL 0x10xx values (any offset 0x1000-0x1538).
+static uint64_t gRouteBRecVal8[64];
+static NSUInteger gRouteBRecVal8N = 0;
+static void RouteBCollectRecVal8(uint64_t v) {
+    if (!RouteBPointerPlausible(v)) return;
+    uint64_t band = (v >> 32) & 0xffff;
+    if (band < 0xfd00 || band > 0xfeff) return;
+    for (NSUInteger i = 0; i < gRouteBRecVal8N; i += 1)
+        if (gRouteBRecVal8[i] == v) return;
+    if (gRouteBRecVal8N < 64) gRouteBRecVal8[gRouteBRecVal8N++] = v;
+}
 static void RouteBCollectRecVal7(uint64_t v) {
     if (!RouteBPointerPlausible(v)) return;
     uint64_t band = (v >> 32) & 0xffff;
@@ -2353,6 +2371,10 @@ typedef struct {
             if ((off == 0xb78 || (off >= 0x1008 && off <= 0x1538 &&
                 ((off - 0x1008) % 0x28) == 0)))
                 RouteBCollectRecVal7(word);
+            // beta154: ALL win+0x1000-0x1538 plausible heap objects
+            // (any field, any band).
+            if (off >= 0x1000 && off <= 0x1538)
+                RouteBCollectRecVal8(word);
             uint64_t t = RouteBStripPAC(word);
             if (!RouteBPointerPlausible(t)) continue;
             // Skip pointers landing back in the image (window neighbourhood).
@@ -3381,6 +3403,16 @@ typedef struct {
                 zweep("rec7", gRouteBRecVal7[vi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ REC7SWEEP done", tag]];
+            // beta154: ALL win+0x1000-0x1538 plausible heap objects (any
+            // field, any band). Sweep each +/-0x200 (cap 32).
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ REC8SWEEP start n=%lu", tag,
+                (unsigned long)gRouteBRecVal8N]];
+            for (NSUInteger vi = 0;
+                 vi < gRouteBRecVal8N && vi < 32; vi += 1)
+                zweep("rec8", gRouteBRecVal8[vi], 0x200);
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ REC8SWEEP done", tag]];
             // beta145: the 0xfe2513 window band (the program-load heap per
             // the kext trace). Sweep the first 16 distinct objects, each
             // +/-0x100 (256 reads each = 4k total).
