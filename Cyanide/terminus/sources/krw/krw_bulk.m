@@ -2437,7 +2437,13 @@ typedef struct {
             }
         }
     }
-    if (anedProc && !uc) {
+    // beta105: MetaClass recon + the 8192-obj DFS never paid (mc always 0,
+    // DFS 1521 visited / zero hits) and both sit in the bomb zone right
+    // before XTASK (chains 224244/230542: last line = MetaClass, then DFS
+    // stalls the carrier -- panic 230448 sbflush family or silent idle).
+    // Same guard disease as the beta103 struct dump: skip when the
+    // container committed; XTASK -> container -> node walk is the value.
+    if (anedProc && !uc && !chaseSlots) {
         // Runtime MetaClass recon: ANEClientHintsUserClient::gMetaClass
         // lives at link 0xb7cc5e8 (symbols.json). Dump the MetaClass it
         // points at to validate the isa->+0x8->class-name convention and
