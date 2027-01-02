@@ -3667,8 +3667,36 @@ typedef struct {
                 zweep("recf3", gRouteBRecF3[fi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECF3SWEEP done", tag]];
+            // beta164: DFS the win+0xb78/+0x1008/+0x1030 +8 objects (the
+            // 0xfe0037-band kernel-heap objects, collected since beta153
+            // but never walked). Shared passStart budget: routeBDFS gives
+            // up 4 s after pass start.
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ RECDF DFS start n=%lu", tag,
+                (unsigned long)gRouteBRecVal7N]];
+            for (NSUInteger di = 0; di < gRouteBRecVal7N; di += 1) {
+                RouteBVisited dvis;
+                dvis.objs = malloc(sizeof(uint64_t) * 2048);
+                dvis.count = 0;
+                dvis.cap = dvis.objs ? 2048 : 0;
+                uint64_t hit = [self routeBDFS:gRouteBRecVal7[di]
+                                         depth:0 visited:&dvis
+                                        budget:passStart tag:tag];
+                if (hit)
+                    [self routeBCrumb:[NSString stringWithFormat:
+                        @"ROUTE-B %@ RECDF DFS HIT obj=%@ -> %@", tag,
+                        KRWHex64(gRouteBRecVal7[di]), KRWHex64(hit)]];
+                free(dvis.objs);
+            }
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ RECDF DFS done", tag]];
             // beta160: the container's heapObj band -- sweep the 0x4000
             // pages around the container +/-0x20000 (up to 8 pages).
+            // beta164: gated behind kRouteBHeapDiscovery -- the zone is
+            // formally excluded (4 runs, zhits=0) and chain-102950 paniced
+            // entering it (kernel data abort on a contband page hole,
+            // panic-full-2027-01-02-103026).
+            if (kRouteBHeapDiscovery) {
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ CONBANDSWEEP start n=%lu", tag,
                 (unsigned long)gRouteBContBandN]];
@@ -3686,6 +3714,7 @@ typedef struct {
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ CONBANDSWEEP done n=%lu", tag,
                 (unsigned long)conSwept]];
+            }
             // beta145: the 0xfe2513 window band (the program-load heap per
             // the kext trace). Sweep the first 16 distinct objects, each
             // +/-0x100 (256 reads each = 4k total).
