@@ -7,6 +7,8 @@
 #import <mach/mach_time.h>
 #import <string.h>
 #import <unistd.h>
+#import <sys/time.h>
+#import <fcntl.h>
 
 // libproc.h is not on this target's header search path; proc_listallpids
 // and proc_pidpath are plain sysctl wrappers, so declare them directly.
