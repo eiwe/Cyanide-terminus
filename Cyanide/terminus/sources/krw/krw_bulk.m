@@ -1178,6 +1178,11 @@ static const size_t   kRouteBProcCommOff     = 0x558;
 static const uint64_t kRouteBVtableHintsUC   = 0x8024208ULL; /* ANEClientHintsUserClient stored */
 static const uint64_t kRouteBVtableHints     = 0x8023c18ULL; /* ANEClientHints stored */
 static const uint64_t kRouteBVtableResource  = 0x801f328ULL; /* OSValueObject<ANEProgramResource*> stored */
+
+// beta140: heapObj collector for the ZSWEEP heapobj zones (file-scope:
+// the rec-chase loop and the ZSWEEP block live in different scopes).
+static uint64_t gRouteBHeapObjs[8];
+static NSUInteger gRouteBHeapN = 0;
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
 static const NSUInteger kRouteBMaxRepairs    = 64;
@@ -2211,8 +2216,6 @@ typedef struct {
         // reads ZERO in the beta94 boot -- the bomb may be unarmed or the
         // slot moved. Chase the record's field 4 (slot-band object) and
         // field 2 (meta pointer): dump +0..0x38 + vtable/name check each.
-        uint64_t sHeapObjs[8];
-        NSUInteger sHeapN = 0;
         for (size_t off = 0x1000; off <= 0x1600; off += 0x28) {
             // beta121: crumb every 8 records -- the rec-chase block had
             // no crumb and chain-0302xx froze right here (+2 ms after
@@ -2273,7 +2276,8 @@ typedef struct {
                     cls = "HEAP";
                 // beta140: collect the j=0 (heapObj) targets for the
                 // zone sweep below.
-                if (j == 0 && sHeapN < 8) sHeapObjs[sHeapN++] = t;
+                if (j == 0 && gRouteBHeapN < 8)
+                    gRouteBHeapObjs[gRouteBHeapN++] = t;
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ RECFIELD rec=+0x%03zx f=%02zx obj=%@ "
                     "vptr=%@ cls=%s", tag, off, j, KRWHex64(t),
@@ -3049,8 +3053,8 @@ typedef struct {
                         (unsigned long)zhits]];
                 };
             zweep("container", chaseContainerObj, 0x1000);
-            for (NSUInteger hi = 0; hi < sHeapN; hi += 1)
-                zweep("heapobj", sHeapObjs[hi], 0x200);
+            for (NSUInteger hi = 0; hi < gRouteBHeapN; hi += 1)
+                zweep("heapobj", gRouteBHeapObjs[hi], 0x200);
             // beta101: THE VALUE BAND. The container's record array
             // (+0x600.., 0x20-stride {PAC(slots), counter, PAC(val),
             // heapPtr}) holds values that are INTERIOR pointers into the
