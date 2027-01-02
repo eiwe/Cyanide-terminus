@@ -2742,7 +2742,13 @@ typedef struct {
             }
         }
     }
-    if (anedProc && !uc) {
+    // beta138: gate MetaClass/DFS with kRouteBHeapDiscovery too.
+    // Chain-0547: after chase done (seq ~1700), "MetaClass slot=" fired
+    // and DFS burned ~4.4k reads on the CODE band (0xfe33c4... -- DFS
+    // visiting code pointers as objects) = ~25 ms, froze at seq 6144+.
+    // This block sat OUTSIDE the beta131/132 gate (different call site).
+    // DFS has never yielded uc in any run (visited=8044, hit=(none)).
+    if (anedProc && !uc && kRouteBHeapDiscovery) {
         // Runtime MetaClass recon: ANEClientHintsUserClient::gMetaClass
         // lives at link 0xb7cc5e8 (symbols.json). Dump the MetaClass it
         // points at to validate the isa->+0x8->class-name convention and
