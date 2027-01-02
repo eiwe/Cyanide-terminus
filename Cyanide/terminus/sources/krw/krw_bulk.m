@@ -1384,7 +1384,7 @@ static void routeBDbgWriteR(void) {
     // crumb-less stretch. Milestones map it.
     if ((routeBDbgSeq % 512) == 0) {
         [self routeBCrumb:[NSString stringWithFormat:
-            @"ROUTE-B %@ R-milestone seq=%llu addr=%@", tag,
+            @"ROUTE-B R-milestone seq=%llu addr=%@",
             (unsigned long long)routeBDbgSeq, KRWHex64(address)]];
     }
     if (![self readAtAddress:address output:&word size:sizeof(word)
