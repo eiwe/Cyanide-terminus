@@ -2217,7 +2217,13 @@ typedef struct {
     //    p_task (0x10) holds on 24B156. Full-dump the aned proc's first
     //    0x400 bytes (the struct map), try task@0x10, then sweep EVERY
     //    canonical pointer in proc+0..0x400 through the user-client scan.
-    if (anedProc && !uc && !chaseSlots && !chaseResources.count) {
+    //    beta94: the `!chaseSlots` guard came off -- the window chase
+    //    decodes the IOKit-family REGISTRY layer (function tables into the
+    //    prelinked text, 0xb1a-0xb39 gap region), not the ANE program
+    //    objects, and the committed container kept skipping the task scan
+    //    (+ its beta86 2-hop dive) every single run. Task scan is ~30 ms
+    //    now; always run it.
+    if (anedProc && !uc) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ struct dump start proc=%@", tag, KRWHex64(anedProc)]];
         for (NSUInteger off = 0; off <= 0x400; off += 8) {
@@ -2257,7 +2263,7 @@ typedef struct {
             }
         }
     }
-    if (anedProc && !uc && !chaseSlots && !chaseResources.count) {
+    if (anedProc && !uc) {
         // Runtime MetaClass recon: ANEClientHintsUserClient::gMetaClass
         // lives at link 0xb7cc5e8 (symbols.json). Dump the MetaClass it
         // points at to validate the isa->+0x8->class-name convention and
