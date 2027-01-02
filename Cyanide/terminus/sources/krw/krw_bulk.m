@@ -2870,6 +2870,58 @@ typedef struct {
                 }
                 uint64_t hit = [self routeBCheckANEObject:node tag:tag];
                 if (hit && !uc) uc = hit;
+                // beta130: RECORD HEAP-FIELD RESOURCE CANDIDATES. The slot
+                // walk proved the slots table is the VTABLE REGION (nodes
+                // = ARM64 code: PACIBSP/RET/LDR, chain-0423 -- code words
+                // never pass the plausibility gate, hence zero CAND lines).
+                // The RECORDS hold the heap pointers: +0x10/+0x30 PAC'd,
+                // +0x18 raw (0xfe31a9fc2d58 in chain-020316). Check each
+                // cand's vptr and dump the head; a TEXT vptr that is not
+                // 0x801f328 means the resource vtable moved.
+                for (size_t j = 0x10; j <= 0x30; j += 8) {
+                    if (j == 0x20) continue;  // PAC(slots) = vtable region
+                    uint64_t raw = 0;
+                    [self routeBReadQword:node + j value:&raw];
+                    uint64_t cand = RouteBStripPAC(raw);
+                    if (!RouteBPointerPlausible(cand)) continue;
+                    uint64_t vptr = 0;
+                    [self routeBReadQword:cand value:&vptr];
+                    uint64_t vs = RouteBStripPAC(vptr);
+                    const char *cls = "?";
+                    if (vs >= self.slide + 0xfffffe0008468000ULL &&
+                        vs < self.slide + 0xfffffe000b39c000ULL) cls = "TEXT";
+                    else if ((vs >> 32) >= 0xfd00 && (vs >> 32) <= 0xfeff)
+                        cls = "HEAP";
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ CNODECAND rec=+0x%03zx f=%02zx "
+                         "cand=%@ vptr=%@ cls=%s", tag, off, j,
+                        KRWHex64(cand), KRWHex64(vptr), cls]];
+                    for (size_t k = 1; k < 8; k += 1) {
+                        uint64_t cw = 0;
+                        [self routeBReadQword:cand + k * 8 value:&cw];
+                        if (cw)
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ CNODEQ rec=+0x%03zx f=%02zx "
+                                 "+%02zx=%@", tag, off, j, k * 8,
+                                KRWHex64(cw)]];
+                    }
+                    if (RouteBVtableHit(vptr, kRouteBVtableResource,
+                                        self.slide)) {
+                        [self routeBCrumb:[NSString stringWithFormat:
+                            @"ROUTE-B %@ CNODE RESOURCE HIT rec=+0x%03zx "
+                             "f=%02zx cand=%@", tag, off, j, KRWHex64(cand)]];
+                        // (resCount/bandHits/repairs are declared in
+                        // section 4, below -- the scan's own output lines
+                        // carry the stats here.)
+                        RouteBRepairStats st;
+                        memset(&st, 0, sizeof(st));
+                        [self routeBScanResource:cand tag:tag
+                                     startTicks:passStart
+                                    deadlineMs:(NSUInteger)
+                                        (kRouteBPassBudgetSeconds * 1000.0)
+                                          stats:&st];
+                    }
+                }
             }
             // beta101: THE VALUE BAND. The container's record array
             // (+0x600.., 0x20-stride {PAC(slots), counter, PAC(val),
