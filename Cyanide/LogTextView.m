@@ -213,7 +213,7 @@ static void *log_flush_worker_main(void *arg) {
         uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         int qi;
         NSUInteger n;
-        FILE *chain;
+        FILE *chain, *live;
         uint64_t lastChain, lastLive, interval;
         int pendChain, pendLive;
         log_flush_worker_busy = 1;
@@ -226,21 +226,44 @@ static void *log_flush_worker_main(void *arg) {
         n = log_q_count[qi];
         log_q_count[qi] = 0;
         chain = log_file;
+        if (!live_log_file) live_log_open_if_needed();   // worker owns live now
+        live  = live_log_file;
         lastChain = log_last_fsync_ns;
         lastLive  = live_last_fsync_ns;
         interval  = log_fsync_interval_ns;
         pendChain = log_flush_pending_chain;
         pendLive  = log_flush_pending_live;
         pthread_mutex_unlock(&log_mutex);
+        // beta109 rev 2: NO per-line mutex for the live mirror. Chain-
+        // 004716: the worker wedged in the per-line live_log_append's
+        // fflush -> write() WHILE HOLDING log_mutex (last hb tick lands
+        // exactly on the XTASK crumb, queue counters zeroed, path silent
+        // until the bomb's +25 s fuse panicked). The worker is the ONLY
+        // writer of live.log (open/rotate/close all happen here or in
+        // session-end functions), so the mirror runs lock-free on the
+        // snapshot; a wedged live write() now stalls the worker, never
+        // the pass or the mutex.
         for (NSUInteger i = 0; i < n; i++) {
             const char *l = log_q[qi][i];
             if (!l[0]) continue;
             if (chain) fprintf(chain, "%s\n", l);   // no mutex; 1 MB buffer
+            if (live)  fprintf(live, "%s\n", l);
+        }
+        if (n) {
+            if (chain) fflush(chain);
+            if (live)  fflush(live);
+        }
+        // Live rotation (worker owns the live file; open() rotates past the
+        // cap on the next batch).
+        if (live && ftello(live) > LIVE_LOG_MAX_BYTES) {
             pthread_mutex_lock(&log_mutex);
-            live_log_append(l, chain != NULL);
+            if (live_log_file == live) {
+                fclose(live);
+                live_log_file = NULL;
+                live = NULL;
+            }
             pthread_mutex_unlock(&log_mutex);
         }
-        if (n && chain) fflush(chain);
         // Tail limit: close the chain file at its limit (worker or session
         // end owns the close; session end quiesces via busy first).
         pthread_mutex_lock(&log_mutex);
@@ -262,9 +285,9 @@ static void *log_flush_worker_main(void *arg) {
             log_flush_pending_chain = 0;
             pthread_mutex_unlock(&log_mutex);
         }
-        if (live_log_file && !log_file &&
+        if (live && !chain &&
             (pendLive || nowNS - lastLive >= LIVE_LOG_FSYNC_INTERVAL_NS)) {
-            fcntl(fileno(live_log_file), F_FULLFSYNC, 0);
+            fcntl(fileno(live), F_FULLFSYNC, 0);
             pthread_mutex_lock(&log_mutex);
             live_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
             log_flush_pending_live = 0;
