@@ -3816,14 +3816,14 @@ typedef struct {
                         // the ANE vtable family: the ANEClientHints object
                         // (ctor vptr 0x8024160) or any ANE-family object in
                         // the registry graph gets NAMED on touch.
-                        uint64_t chq[32];
+                        uint64_t chq[64];
                         NSUInteger chqn = 0, chqi = 0;
                         for (int pi = 0; pi < 3; pi += 1)
                             if (RouteBPointerPlausible(pre[pi]) &&
-                                chqn < 32)
+                                chqn < 64)
                                 chq[chqn++] = pre[pi];
                         NSUInteger chlvl = 0;
-                        while (chqi < chqn && chlvl < 3) {
+                        while (chqi < chqn && chlvl < 4) {
                             NSUInteger lvlEnd = chqn;
                             while (chqi < lvlEnd) {
                                 uint64_t pt = chq[chqi++];
@@ -3838,7 +3838,7 @@ typedef struct {
                                         (unsigned long)(chqi-1),
                                         KRWHex64(pt), pvt,
                                         KRWHex64(pw0)]];
-                                for (size_t j = 0; j < 7; j += 1) {
+                                for (size_t j = 0; j < 16; j += 1) {
                                     uint64_t pw = 0;
                                     [self routeBReadQword:pt + j * 8
                                                     value:&pw];
@@ -3873,7 +3873,7 @@ typedef struct {
                                         KRWHex64(pt), pname]];
                                 // enqueue up to 4 plausible children
                                 NSUInteger kids = 0;
-                                for (size_t j = 0; j < 7 && kids < 4;
+                                for (size_t j = 0; j < 16 && kids < 8;
                                      j += 1) {
                                     uint64_t cw = 0;
                                     [self routeBReadQword:pt + j * 8
@@ -3881,7 +3881,7 @@ typedef struct {
                                     if (!RouteBPointerPlausible(cw))
                                         cw = RouteBStripPAC(cw);
                                     if (RouteBPointerPlausible(cw) &&
-                                        chqn < 32) {
+                                        chqn < 64) {
                                         BOOL dup = NO;
                                         for (NSUInteger q = 0; q < chqn;
                                              q += 1)
