@@ -183,6 +183,7 @@ static uint64_t   log_q_drop  = 0;
 static char log_worker_stdio_buf[1 << 20];
 
 static void live_log_append(const char *stamped_line, bool sessionActive);
+static void *log_flush_worker_main(void *arg);
 
 static void log_flush_worker_start_locked(void) {
     // Caller holds log_mutex.
@@ -190,8 +191,6 @@ static void log_flush_worker_start_locked(void) {
     if (pthread_create(&log_flush_worker, NULL, log_flush_worker_main, NULL) == 0)
         log_flush_worker_started = 1;
 }
-
-static void *log_flush_worker_main(void *arg);
 
 // Write both queues to the chain file inline (session end / flush /
 // run-finished). Caller holds log_mutex; blocking I/O is fine there.
