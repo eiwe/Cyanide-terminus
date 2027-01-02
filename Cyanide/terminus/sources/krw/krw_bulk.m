@@ -1365,6 +1365,10 @@ static void routeBDbgWriteR(void) {
         if (r <= 0) break;
         off += r;
     }
+    // beta126: FSYNC. The pull is disk-level (the sidecar is fsync'd per
+    // crumb and pulls fine at 25 KB; the never-fsynced dbg file pulls 0
+    // bytes despite dsize=1167/stable inode -- page-cache-only).
+    fsync(routeBDbgFd);
 }
 
 - (BOOL)routeBReadQword:(uint64_t)address value:(uint64_t *)out {
