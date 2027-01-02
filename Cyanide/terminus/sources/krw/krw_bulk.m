@@ -3976,6 +3976,94 @@ typedef struct {
                                         KRWHex64(kw)]];
                             }
                         }
+                        // beta181: HINTS-TABLE WALK -- kext disasm (lookup
+                        // fn 0x8d63898): the hints table is a {begin,end}
+                        // pair; entries are 0x10-stride; entry->node;
+                        // node+0x18 = handle. [ANEClientHints+0x80] =
+                        // container, so the container's PAC reference
+                        // targets are candidate hints tables / hint objects.
+                        // Chase each distinct PAC-stripped target, VTHIT its
+                        // word0, and if [T]/[T+8] look like {begin<end},
+                        // walk the entries: node=*entry, read node+0x18
+                        // (handle) + node+0x00 (vtable) + the node words.
+                        uint64_t htgt[6];
+                        NSUInteger hnt = 0;
+                        for (size_t j = 0; j < 32 && hnt < 6; j += 1) {
+                            uint64_t cw = 0;
+                            [self routeBReadQword:chaseContainerObj
+                                            + j * 8 value:&cw];
+                            uint64_t ct = RouteBStripPAC(cw);
+                            if (!RouteBPointerPlausible(ct)) continue;
+                            BOOL dup = NO;
+                            for (NSUInteger q = 0; q < hnt; q += 1)
+                                if (htgt[q] == ct) { dup = YES; break; }
+                            if (!dup) htgt[hnt++] = ct;
+                        }
+                        for (NSUInteger ti = 0; ti < hnt; ti += 1) {
+                            uint64_t t = htgt[ti];
+                            uint64_t tw0 = 0;
+                            [self routeBReadQword:t value:&tw0];
+                            const char *tvt =
+                                RouteBANEVtableName(tw0, self.slide);
+                            uint64_t ts = RouteBStripPAC(tw0);
+                            BOOL treg = (ts >= self.slide + 0x801f000 &&
+                                ts <= self.slide + 0x8026000);
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ HINTS-T[%lu][%@] w0=%@ vt=%s"
+                                " region=%d", tag,
+                                (unsigned long)ti, KRWHex64(t),
+                                KRWHex64(tw0), tvt ? tvt : "-",
+                                treg ? 1 : 0]];
+                            uint64_t hbegin = RouteBStripPAC(tw0);
+                            uint64_t hend = 0;
+                            [self routeBReadQword:t + 8 value:&hend];
+                            if (!RouteBPointerPlausible(hend))
+                                hend = RouteBStripPAC(hend);
+                            if (hbegin && hend && hbegin < hend &&
+                                (hend - hbegin) < 0x400) {
+                                NSUInteger nent = (hend - hbegin) / 0x10;
+                                if (nent > 16) nent = 16;
+                                for (NSUInteger e = 0; e < nent;
+                                     e += 1) {
+                                    uint64_t ent = hbegin + e * 0x10;
+                                    uint64_t node = 0;
+                                    [self routeBReadQword:ent
+                                                    value:&node];
+                                    if (!RouteBPointerPlausible(node))
+                                        node = RouteBStripPAC(node);
+                                    if (!RouteBPointerPlausible(node))
+                                        continue;
+                                    uint64_t nh = 0, nw0 = 0;
+                                    [self routeBReadQword:node + 0x18
+                                                    value:&nh];
+                                    [self routeBReadQword:node
+                                                    value:&nw0];
+                                    const char *nvt =
+                                        RouteBANEVtableName(nw0,
+                                                            self.slide);
+                                    [self emit:[NSString stringWithFormat:
+                                        @"ROUTE-B %@ HINTS-E[%lu][%lu] "
+                                        "node=%@ handle=%@ w0=%@ vt=%s",
+                                        tag, (unsigned long)ti,
+                                        (unsigned long)e, KRWHex64(node),
+                                        KRWHex64(nh), KRWHex64(nw0),
+                                        nvt ? nvt : "-"]];
+                                    for (size_t k = 0; k < 6; k += 1) {
+                                        uint64_t kw = 0;
+                                        [self routeBReadQword:node + k * 8
+                                                        value:&kw];
+                                        if (kw)
+                                            [self emit:[NSString
+                                                stringWithFormat:
+                                                @"ROUTE-B %@ HINTS-N[%lu]"
+                                                "[%lu]+%02zx=%@", tag,
+                                                (unsigned long)ti,
+                                                (unsigned long)e,
+                                                k * 8, KRWHex64(kw)]];
+                                    }
+                                }
+                            }
+                        }
                     }
                     uint64_t wnext = 0;
                     [self routeBReadQword:cur value:&wnext];
