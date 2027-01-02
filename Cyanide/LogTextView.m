@@ -208,6 +208,7 @@ static void log_drain_inline_locked(void) {
 
 static void *log_flush_worker_main(void *arg) {
     (void)arg;
+    uint64_t hbTick = 0;
     for (;;) {
         uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         int qi = log_q_idx ^ 1;
@@ -263,6 +264,26 @@ static void *log_flush_worker_main(void *arg) {
             live_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
             log_flush_pending_live = 0;
             pthread_mutex_unlock(&log_mutex);
+        }
+        // beta109: HEARTBEAT. Chains 001301/003048: the worker never
+        // flushed a single queued line (banner-only chain files) while the
+        // pass ran and the fuse still panicked +33 s -- the worker wedged
+        // at its FIRST drain. The tick writes straight to the chain FILE
+        // (fprintf+fflush, bypassing the queue): if the ticks stop, the
+        // worker or the FS under it wedged, and the queue counters say
+        // where. 5 wakes = 500 ms.
+        if ((++hbTick % 5) == 0 && chain) {
+            char hb[160];
+            int hn = snprintf(hb, sizeof(hb),
+                "# worker hb tick=%llu q0=%lu q1=%lu drop=%llu",
+                (unsigned long long)hbTick,
+                (unsigned long)log_q_count[0],
+                (unsigned long)log_q_count[1],
+                (unsigned long long)log_q_drop);
+            if (hn > 0) {
+                fprintf(chain, "%s\n", hb);
+                fflush(chain);
+            }
         }
         log_flush_worker_busy = 0;
         usleep(10000);
