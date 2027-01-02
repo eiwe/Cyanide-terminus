@@ -3729,6 +3729,53 @@ typedef struct {
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECDF DFS done", tag]];
+            // beta169: ANE-CHASE -- the census found the registry record
+            // of the AppleANEConfigAccess driver (inline name at +0x10:
+            // "com.apple.driver.AppleANEConfigAccess"). Follow its +0x00
+            // pointer two levels, 7 words each. The ANE driver's registry
+            // entry is the route to the service -> user client ->
+            // program/resource objects.
+            for (NSUInteger di = 0; di < gRouteBRecVal7N; di += 1) {
+                uint64_t robj = gRouteBRecVal7[di];
+                char aname[41] = {0};
+                for (size_t j = 2; j < 7; j += 1) {
+                    uint64_t aw = 0;
+                    [self routeBReadQword:robj + j * 8 value:&aw];
+                    memcpy(aname + (j - 2) * 8, &aw, 8);
+                }
+                aname[40] = 0;
+                if (strstr(aname, "ANE") == NULL) continue;
+                [self routeBCrumb:[NSString stringWithFormat:
+                    @"ROUTE-B %@ ANECHASE entry='%s' obj=%@", tag,
+                    aname, KRWHex64(robj)]];
+                uint64_t lvl1 = 0;
+                [self routeBReadQword:robj value:&lvl1];
+                if (!RouteBPointerPlausible(lvl1)) {
+                    lvl1 = RouteBStripPAC(lvl1);
+                    if (!RouteBPointerPlausible(lvl1)) continue;
+                }
+                for (size_t j = 0; j < 7; j += 1) {
+                    uint64_t lw = 0;
+                    [self routeBReadQword:lvl1 + j * 8 value:&lw];
+                    if (lw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ ANECHASE L1[%@]+%02zx=%@", tag,
+                            KRWHex64(lvl1), j * 8, KRWHex64(lw)]];
+                }
+                uint64_t lvl2 = 0;
+                [self routeBReadQword:lvl1 value:&lvl2];
+                if (RouteBPointerPlausible(lvl2)) {
+                    for (size_t j = 0; j < 7; j += 1) {
+                        uint64_t lw = 0;
+                        [self routeBReadQword:lvl2 + j * 8 value:&lw];
+                        if (lw)
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ ANECHASE L2[%@]+%02zx=%@",
+                                tag, KRWHex64(lvl2), j * 8,
+                                KRWHex64(lw)]];
+                    }
+                }
+            }
             // beta160: the container's heapObj band -- sweep the 0x4000
             // pages around the container +/-0x20000 (up to 8 pages).
             // beta164: gated behind kRouteBHeapDiscovery -- the zone is
