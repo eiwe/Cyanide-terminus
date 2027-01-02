@@ -2662,6 +2662,49 @@ typedef struct {
                     @"ROUTE-B %@ val[%lu] rec=+0x%03zx val=%@ nz=%lu fl=%lu",
                     tag, (unsigned long)valDumped, off, KRWHex64(val),
                     (unsigned long)valNonzero, (unsigned long)valFailed]];
+                // beta104: BACK-REFERENCE SCAN. The val band is a string
+                // heap (chain-225536: "ANE RD/WR/DCS", "ATC1 RD/WR",
+                // "GFX0/1", "dcpext 1", "BW Monitor", "iommu-mapper",
+                // "ApplePMPv2RegistryEntry"). Find the objects that
+                // REFERENCE this name string: scan +-0x800 around val for
+                // a qword pointing into [val-0x40, val+0x40], then dump
+                // the referencing object's context. ~512 reads/val.
+                uint64_t refLo = val - 0x40, refHi = val + 0x40;
+                NSUInteger refs = 0;
+                for (int64_t d = -0x800; d <= 0x800; d += 8) {
+                    uint64_t w = 0;
+                    uint64_t a = (val & ~0x7ULL) + (uint64_t)d;
+                    if (![self routeBReadQword:a value:&w]) continue;
+                    uint64_t s = RouteBStripPAC(w);
+                    if (s < refLo || s >= refHi) continue;
+                    refs += 1;
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ val[%lu] ref#%lu at %+ld <- %@", tag,
+                        (unsigned long)valDumped, (unsigned long)refs,
+                        (long)d, KRWHex64(w)]];
+                    if (refs <= 6) {
+                        for (int64_t c = -0x20; c <= 0x40; c += 8) {
+                            uint64_t cw = 0;
+                            uint64_t ca = a + (uint64_t)c;
+                            if (![self routeBReadQword:ca value:&cw]) continue;
+                            if (cw)
+                                [self emit:[NSString stringWithFormat:
+                                    @"ROUTE-B %@ val[%lu] ref%+ld@%+ld=%@", tag,
+                                    (unsigned long)valDumped, (long)d,
+                                    (long)c, KRWHex64(cw)]];
+                            if (RouteBANEVtableRegion(cw, self.slide))
+                                [self emit:[NSString stringWithFormat:
+                                    @"ROUTE-B %@ val[%lu] ref%+ld@%+ld VT-REG=%@",
+                                    tag, (unsigned long)valDumped, (long)d,
+                                    (long)c, KRWHex64(cw)]];
+                        }
+                    }
+                    if (refs >= 12) break;
+                }
+                if (refs)
+                    [self routeBCrumb:[NSString stringWithFormat:
+                        @"ROUTE-B %@ val[%lu] refs=%lu", tag,
+                        (unsigned long)valDumped, (unsigned long)refs]];
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ val-chase done dumped=%lu", tag,
@@ -2708,7 +2751,9 @@ typedef struct {
     // beta102: mask can be garbage (chain-221521: mask=196612 -> ~196k
     // slot reads of fuse exposure). The probe's real nodes sat <=31;
     // cap the walk at 4096 slots.
-    uint64_t slotEnd = mask > 31 ? mask : 31;
+    // beta104: explore slots to 255 when mask is unreliable (chain-225536:
+    // nodes at slots 3..29, everything >31 never explored).
+    uint64_t slotEnd = mask > 31 ? mask : 255;
     if (slotEnd > 4096) slotEnd = 4096;
     for (uint64_t slot = 0; slot <= slotEnd; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
@@ -2735,6 +2780,19 @@ typedef struct {
             nodeCount += 1;
             uint64_t handle = 0;
             [self routeBReadQword:node + 0x18 value:&handle];
+            // beta104: full node content dump (chain-225536: 12 nodes,
+            // handles are ARM64 code pointers -- we only ever emitted the
+            // handle; dump node+0x00..0x40 for the first 16).
+            if (nodeCount <= 16) {
+                for (size_t j = 0; j < 8; j += 1) {
+                    uint64_t nw = 0;
+                    [self routeBReadQword:node + j * 8 value:&nw];
+                    if (nw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ node[%@] +%02zx=%@", tag,
+                            KRWHex64(node), j * 8, KRWHex64(nw)]];
+                }
+            }
             uint64_t resource = 0;
             NSUInteger resOff = 0;
             for (size_t i = 0; i < sizeof(resourceOffsets) / sizeof(resourceOffsets[0]); i += 1) {
