@@ -2763,10 +2763,15 @@ typedef struct {
     if (slotEnd > 4096) slotEnd = 4096;
     for (uint64_t slot = 0; slot <= slotEnd; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
-        if ((slot & 511) == 511) {
+        // beta106: crumb every 32 slots (the 512-cadence was unreachable
+        // with slotEnd=255, so chains 231237 lost everything between
+        // BAIL-SLOT slot=0 and the end -- the carrier can die without
+        // stalling: DONTWAIT reads just fail and the pass races on).
+        if ((slot & 31) == 31) {
             [self routeBCrumb:[NSString stringWithFormat:
-                @"ROUTE-B %@ walk progress slot=%llu nodes=%lu", tag,
-                (unsigned long long)slot, (unsigned long)nodeCount]];
+                @"ROUTE-B %@ walk progress slot=%llu nodes=%lu bails=%lu", tag,
+                (unsigned long long)slot, (unsigned long)nodeCount,
+                (unsigned long)nodeBails]];
         }
         if (!node) continue;
         // beta87 Law-2/4/5 gate (panic 185522: copy_validate 162944 family
@@ -2781,6 +2786,11 @@ typedef struct {
                     (unsigned long long)slot, KRWHex64(node)]];
             }
             continue;
+        }
+        if (nodeCount < 4) {
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ node found slot=%llu node=%@", tag,
+                (unsigned long long)slot, KRWHex64(node)]];
         }
         for (NSUInteger level = 0; level < 2 && node; level += 1) {
             nodeCount += 1;
