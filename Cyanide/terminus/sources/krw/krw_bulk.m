@@ -1907,7 +1907,11 @@ typedef struct {
             (unsigned long)targets.count, (unsigned long)winFails]];
         NSUInteger classified = 0;
         for (NSNumber *tn in targets) {
-            if (classified >= 64) break;
+            // beta90: 64 -> 300. The beta89 run hit the cap before the
+            // win+0x1d10 array entries (~100 objects, 0x40-aligned, one
+            // 2MB region at 0xfe240c1d8xxx -- the most resource-like family
+            // in the dump) were ever classified.
+            if (classified >= 300) break;
             classified += 1;
             uint64_t t = tn.unsignedLongLongValue;
             uint64_t w[9];
@@ -1994,6 +1998,65 @@ typedef struct {
                         KRWHex64(t), KRWHex64(slots0),
                         (unsigned long long)mask0]];
                 }
+            }
+        }
+        // beta90: region histogram of the targets (2MB buckets) -- the
+        // resource-like families show up as dense buckets.
+        {
+            NSMutableDictionary<NSString *, NSNumber *> *hist =
+                [NSMutableDictionary dictionary];
+            for (NSNumber *tn in targets) {
+                NSString *bucket = [NSString stringWithFormat:@"0x%llx",
+                    (unsigned long long)(tn.unsignedLongLongValue >> 21)];
+                hist[bucket] = @(hist[bucket].unsignedLongValue + 1);
+            }
+            NSArray<NSString *> *keys =
+                [hist keysSortedByValueUsingComparator:^NSComparisonResult(
+                    NSNumber *a, NSNumber *b) {
+                    return [b compare:a];
+                }];
+            NSMutableString *top = [NSMutableString string];
+            for (NSUInteger i = 0; i < keys.count && i < 8; i += 1) {
+                [top appendFormat:@"%@ %@x%lu", i ? @" " : @"", keys[i],
+                    (unsigned long)hist[keys[i]].unsignedLongValue];
+            }
+            [self emit:[NSString stringWithFormat:@"
+                ROUTE-B %@ chase regions (2MB): %@", tag, top]];
+        }
+        // beta90: dump the object shared via +0x08 by the target family
+        // (beta89: every 0xfe1d3df1xxx target had +08 = one constant
+        // object) and the slots table neighbourhood -- the table's
+        // structural anchors. Derived dynamically, not hardcoded.
+        {
+            uint64_t sharedObj = 0;
+            for (NSNumber *tn in targets) {
+                uint64_t t = tn.unsignedLongLongValue;
+                uint64_t probe = 0;
+                [self routeBReadQword:t + 8 value:&probe];
+                probe = RouteBStripPAC(probe);
+                if (RouteBPointerPlausible(probe)) { sharedObj = probe; break; }
+            }
+            if (sharedObj) {
+                [self emit:[NSString stringWithFormat:@"
+                    ROUTE-B %@ shared-obj=%@", tag, KRWHex64(sharedObj)]];
+                for (NSUInteger off = 0; off <= 0x80; off += 8) {
+                    uint64_t sw = 0;
+                    [self routeBReadQword:sharedObj + off value:&sw];
+                    if (sw)
+                        [self emit:[NSString stringWithFormat:@"
+                            ROUTE-B %@ shared +0x%02zx=%@", tag, off,
+                            KRWHex64(sw)]];
+                }
+            }
+        }
+        if (chaseSlots) {
+            for (int64_t off = -0x100; off <= 0x100; off += 8) {
+                uint64_t sw = 0;
+                [self routeBReadQword:chaseSlots + (uint64_t)off
+                               value:&sw];
+                [self emit:[NSString stringWithFormat:@"
+                    ROUTE-B %@ slots%+ld=%@", tag, (long)off,
+                    KRWHex64(sw)]];
             }
         }
         [self routeBCrumb:[NSString stringWithFormat:
