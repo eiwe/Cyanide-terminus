@@ -3920,16 +3920,32 @@ typedef struct {
                                     @"ROUTE-B %@ CONTAINER[%02zx]=%@", tag,
                                     j * 8, KRWHex64(cw)]];
                         }
+                        // beta178: RAW-only chase + vtable-name check.
+                        // beta177 decode: the container is a 24-byte-
+                        // stride PAC-signed reference table {PAC(container),
+                        // counter, PAC(target), raw-target}. The RAW
+                        // pointers (0xfe2366 band, every few records) are
+                        // the real referenced objects -- chase those (no
+                        // PAC strip, which kept re-chasing the container
+                        // and the 0xfe004c26 PAC'd cluster) and check
+                        // word0 against the ANE vtable family.
                         NSUInteger cchased = 0;
                         for (size_t j = 0; j < 32 && cchased < 6;
                              j += 1) {
                             uint64_t cw = 0;
                             [self routeBReadQword:chaseContainerObj
                                             + j * 8 value:&cw];
-                            if (!RouteBPointerPlausible(cw))
-                                cw = RouteBStripPAC(cw);
                             if (!RouteBPointerPlausible(cw)) continue;
                             cchased += 1;
+                            uint64_t cw0 = 0;
+                            [self routeBReadQword:cw value:&cw0];
+                            const char *cvt =
+                                RouteBANEVtableName(cw0, self.slide);
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ CONTAINERCH[%lu][%@] "
+                                "w0=%@ vt=%s", tag,
+                                (unsigned long)cchased, KRWHex64(cw),
+                                KRWHex64(cw0), cvt ? cvt : "-"]];
                             for (size_t k = 0; k < 7; k += 1) {
                                 uint64_t kw = 0;
                                 [self routeBReadQword:cw + k * 8
