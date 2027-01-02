@@ -3692,24 +3692,43 @@ typedef struct {
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECDF DFS start n=%lu", tag,
                 (unsigned long)gRouteBRecVal7N]];
-            // beta166: first 4 objects, visited cap 128, per-object
-            // budget (passStart was already >4 s old at this point, so
-            // the beta164 DFS budget-exhausted on every root -- a no-op).
-            for (NSUInteger di = 0;
-                 di < gRouteBRecVal7N && di < 4; di += 1) {
-                RouteBVisited dvis;
-                dvis.objs = malloc(sizeof(uint64_t) * 128);
-                dvis.count = 0;
-                dvis.cap = dvis.objs ? 128 : 0;
-                uint64_t dfsStart = mach_absolute_time();
-                uint64_t hit = [self routeBDFS:gRouteBRecVal7[di]
-                                         depth:0 visited:&dvis
-                                        budget:dfsStart tag:tag];
-                if (hit)
-                    [self routeBCrumb:[NSString stringWithFormat:
-                        @"ROUTE-B %@ RECDF DFS HIT obj=%@ -> %@", tag,
-                        KRWHex64(gRouteBRecVal7[di]), KRWHex64(hit)]];
-                free(dvis.objs);
+            // beta167: ROOT CENSUS instead of the child-following DFS.
+            // chain-111414 died in the DFS (panic-full-111452: zalloc
+            // per-cpu allocation -- a child pointer led into the per-cpu
+            // zone, and any carrier read there panics). The census reads
+            // only each root's w0/w18 (vtable-region check) + isa name:
+            // ~8 reads x 24 objects, no children, no window scans.
+            for (NSUInteger di = 0; di < gRouteBRecVal7N; di += 1) {
+                uint64_t robj = gRouteBRecVal7[di];
+                uint64_t rw0 = 0, rw18 = 0;
+                [self routeBReadQword:robj value:&rw0];
+                [self routeBReadQword:robj + 0x18 value:&rw18];
+                uint64_t rv0 = RouteBStripPAC(rw0);
+                uint64_t rv18 = RouteBStripPAC(rw18);
+                const char *rvt = RouteBANEVtableName(rw0, self.slide);
+                if (!rvt) rvt = RouteBANEVtableName(rw18, self.slide);
+                BOOL rzone = (rv0 >= self.slide + 0x801f000 &&
+                    rv0 <= self.slide + 0x8026000) ||
+                    (rv18 >= self.slide + 0x801f000 &&
+                    rv18 <= self.slide + 0x8026000);
+                uint64_t risa = RouteBStripPAC(rw0);
+                char rname[17] = {0};
+                if (RouteBPointerPlausible(risa)) {
+                    uint64_t rnp = [self routeBReadStrip:risa + 0x8];
+                    if (RouteBPointerPlausible(rnp)) {
+                        uint64_t rn0 = 0, rn1 = 0;
+                        [self routeBReadQword:rnp value:&rn0];
+                        [self routeBReadQword:rnp + 8 value:&rn1];
+                        memcpy(rname, &rn0, 8);
+                        memcpy(rname + 8, &rn1, 8);
+                    }
+                }
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ RECDF census[%lu] obj=%@ w0=%@ w18=%@ "
+                    "vt=%s zone=%d name='%s'", tag,
+                    (unsigned long)di, KRWHex64(robj), KRWHex64(rw0),
+                    KRWHex64(rw18), rvt ? rvt : "-",
+                    rzone ? 1 : 0, rname]];
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECDF DFS done", tag]];
