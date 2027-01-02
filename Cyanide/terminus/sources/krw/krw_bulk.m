@@ -1178,6 +1178,67 @@ static const size_t   kRouteBProcCommOff     = 0x558;
 static const uint64_t kRouteBVtableHintsUC   = 0x8024208ULL; /* ANEClientHintsUserClient stored */
 static const uint64_t kRouteBVtableHints     = 0x8023c18ULL; /* ANEClientHints stored */
 static const uint64_t kRouteBVtableResource  = 0x801f328ULL; /* OSValueObject<ANEProgramResource*> stored */
+// beta141: ALL ANE-family vtables (symbols.json 24B156, runtime VA space;
+// stored vptr = vtable+0x10). The resource may carry a SIBLING vtable
+// (Client/Group/Union/Process/Channel/Request/Map/Command...) -- the
+// ProgramResource-only signature missed all of them.
+typedef struct { uint64_t stored; const char *name; } RouteBVtableEnt;
+static const RouteBVtableEnt kRouteBANEVtables[] = {
+    {0x801dee8, "ANEDeviceInterface"},
+    {0x801e998, "OSValue<ANEClientResource>"},
+    {0x801ebb8, "OSValue<ANEGroupResource>"},
+    {0x801ee08, "OSValue<ANEProcess>"},
+    {0x801f058, "OSValue<ANEMappedSurfacePR>"},
+    {0x801f328, "OSValue<ANEProgramResource>"},
+    {0x801f728, "OSValue<ANEResource>"},
+    {0x801fad8, "OSValue<ANEUnionResource>"},
+    {0x801ff38, "OSValue<ANEChannelMessage>"},
+    {0x801ffd8, "OSValue<ANEChannel>"},
+    {0x80201d0, "OSValue<ANEInferenceRequest>"},
+    {0x80203d0, "OSValue<ANEMapRequest>"},
+    {0x8020560, "ANEDriver"},
+    {0x8020b50, "H1xANELoadBalancer"},
+    {0x8021210, "ANEScheduler"},
+    {0x8021360, "ANEClientDeviceWrapper"},
+    {0x8021540, "OSValue<ANEClientDevice>"},
+    {0x8021648, "ANEClientInterface"},
+    {0x8021cd0, "H11ANEInUserClient"},
+    {0x8022358, "H11ANEInDirectPathClient"},
+    {0x80229e0, "H1xANELoadBalancerClient"},
+    {0x8023068, "LBDirectPathClient"},
+    {0x8023658, "LBDirectPathClientMeta"},
+    {0x8023c18, "ANEClientHints"},
+    {0x8024208, "ANEClientHintsUserClient"},
+    {0x8024b30, "OSValue<ANEClientDeviceCore>"},
+    {0x8024c00, "ANEHWDevice"},
+    {0x8025790, "ANEInVMAllocator"},
+    {0x8026f58, "OSValue<ANERequest>"},
+    {0x8027050, "OSValue<ANERequest>"},
+    {0x80270f0, "OSValue<ANERequestEvent>"},
+    {0x8027620, "OSValue<ANECommandChannelMessage>"},
+    {0x80276c0, "OSValue<ANECommandChannel>"},
+    {0x8027790, "ANECoredump"},
+    {0x8027930, "OSValue<ANECoredumpSection>"},
+    {0x8027a20, "ANEDriverDebugClient"},
+    {0x8028318, "OSValue<ANEInDebugParams>"},
+    {0x80283b8, "OSValue<ANEInDebugRPCRequest>"},
+    {0x8028458, "OSValue<ANEMappedSurface>"},
+    {0x8028528, "ANEExclaveProxy"},
+    {0x8028bb0, "OSValue<ANEFirmwareCommandBuffer>"},
+    {0x8029750, "OSValue<FWPendingRequest>"},
+    {0x80297f0, "OSValue<ANEFirmwareCommandState>"},
+    {0x8029d28, "OSValue<ANESharedMemorySurfaceParams>"},
+    {0x8029968, "FWSharedMemoryRequest"},
+};
+static const char *RouteBANEVtableName(uint64_t storedVptr, uint64_t slide) {
+    for (size_t i = 0;
+         i < sizeof(kRouteBANEVtables) / sizeof(kRouteBANEVtables[0]);
+         i += 1) {
+        if (RouteBVtableHit(storedVptr, kRouteBANEVtables[i].stored, slide))
+            return kRouteBANEVtables[i].name;
+    }
+    return NULL;
+}
 
 // beta140: heapObj collector for the ZSWEEP heapobj zones (file-scope:
 // the rec-chase loop and the ZSWEEP block live in different scopes).
@@ -3004,12 +3065,16 @@ typedef struct {
                         uint64_t zw = 0;
                         [self routeBReadQword:za value:&zw];
                         uint64_t z0 = RouteBStripPAC(zw);
-                        if (z0 >= self.slide + 0x801f000 &&
-                            z0 <= self.slide + 0x8026000) {
+                        const char *vtname =
+                            RouteBANEVtableName(zw, self.slide);
+                        if (vtname) {
                             [self routeBCrumb:[NSString stringWithFormat:
                                 @"ROUTE-B %@ ZSWEEP VTHIT %s obj=%@ "
-                                "vptr=%@", tag, name, KRWHex64(za),
-                                KRWHex64(zw)]];
+                                "vptr=%@ vt=%s", tag, name, KRWHex64(za),
+                                KRWHex64(zw), vtname]];
+                            if (strcmp(vtname,
+                                       "OSValue<ANEProgramResource>") ==
+                                0) {
                             if (RouteBVtableHit(zw,
                                                 kRouteBVtableResource,
                                                 self.slide)) {
@@ -3039,6 +3104,7 @@ typedef struct {
                                                  1000.0)
                                                   stats:&zst];
                             }
+                        }
                         }
                         zi += 1;
                         if ((zi & 255) == 0)
