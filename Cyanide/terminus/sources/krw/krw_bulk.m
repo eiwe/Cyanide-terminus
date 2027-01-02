@@ -1407,14 +1407,6 @@ static void RouteBCollectRecF3(uint64_t v) {
         if (gRouteBRecF3[i] == v) return;
     if (gRouteBRecF3N < 32) gRouteBRecF3[gRouteBRecF3N++] = v;
 }
-    uint64_t c = RouteBStripPAC(v);
-    if (!RouteBPointerPlausible(c)) return;
-    uint64_t band = (c >> 32) & 0xffff;
-    if (band < 0xfd00 || band > 0xfeff) return;
-    for (NSUInteger i = 0; i < gRouteBRecF2N; i += 1)
-        if (gRouteBRecF2[i] == c) return;
-    if (gRouteBRecF2N < 32) gRouteBRecF2[gRouteBRecF2N++] = c;
-}
 static void RouteBCollectRecVal7(uint64_t v) {
     if (!RouteBPointerPlausible(v)) return;
     uint64_t band = (v >> 32) & 0xffff;
