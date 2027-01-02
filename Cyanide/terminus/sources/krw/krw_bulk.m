@@ -2191,7 +2191,14 @@ typedef struct {
         // Dump the slot targets and the record value pointers, vtable/name
         // check each. ~1500 reads.
         if (chaseSlots) {
-            NSMutableSet<NSNumber *> *hopSeen = [NSMutableSet set];
+            // beta116: hopSeen NSMutableSet -> C array. The hop block is
+            // the freeze zone (beta110 died at hop[30], beta115 between
+            // the CONTAINER and hops-done crumbs) and its addObject is a
+            // MALLOC in the middle of that zone -- if the bomb's SMEAR
+            // write corrupted a heap zone, the next malloc hangs. No
+            // malloc in the hop block now.
+            uint64_t hopSeenArr[256];
+            NSUInteger hopSeenN = 0;
             NSUInteger hopDumped = 0;
             // beta92: RELAXED hop gate. beta91's hops dumped nothing --
             // every slot target and record value is an INTERIOR pointer
@@ -2208,11 +2215,19 @@ typedef struct {
                 if (!RouteBIsKernelVA(t)) continue;
                 uint64_t hband = (t >> 32) & 0xffff;
                 if (hband < 0xfd00 || hband > 0xfeff) continue;
-                NSNumber *key = @(t);
-                if ([hopSeen containsObject:key]) continue;
-                [hopSeen addObject:key];
+                int hopDup = 0;
+                for (NSUInteger i = 0; i < hopSeenN; i += 1)
+                    if (hopSeenArr[i] == t) { hopDup = 1; break; }
+                if (hopDup) continue;
+                if (hopSeenN < 256) hopSeenArr[hopSeenN] = t, hopSeenN += 1;
                 if (hopDumped >= 40) break;
                 hopDumped += 1;
+                // beta116: crumb every 4 hops (the block had NO crumb --
+                // both freeze lands were inside it).
+                if ((hopDumped & 3) == 0)
+                    [self routeBCrumb:[NSString stringWithFormat:
+                        @"ROUTE-B %@ hop-slot progress %lu", tag,
+                        (unsigned long)hopDumped]];
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ hop-slot[%llu]=%@", tag,
                     (unsigned long long)hslot, KRWHex64(t)]];
@@ -2245,10 +2260,16 @@ typedef struct {
                 if (!RouteBIsKernelVA(val)) continue;
                 uint64_t vband = (val >> 32) & 0xffff;
                 if (vband < 0xfd00 || vband > 0xfeff) continue;
-                NSNumber *key = @(val);
-                if ([hopSeen containsObject:key]) continue;
-                [hopSeen addObject:key];
+                int hopDup2 = 0;
+                for (NSUInteger i = 0; i < hopSeenN; i += 1)
+                    if (hopSeenArr[i] == val) { hopDup2 = 1; break; }
+                if (hopDup2) continue;
+                if (hopSeenN < 256) hopSeenArr[hopSeenN] = val, hopSeenN += 1;
                 hopDumped += 1;
+                if ((hopDumped & 3) == 0)
+                    [self routeBCrumb:[NSString stringWithFormat:
+                        @"ROUTE-B %@ hop-val progress %lu", tag,
+                        (unsigned long)hopDumped]];
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ hop-val[%lu] rec=%@ val=%@", tag,
                     (unsigned long)hopDumped, KRWHex64(t),
