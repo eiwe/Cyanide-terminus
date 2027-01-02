@@ -3802,45 +3802,83 @@ typedef struct {
                                 @"ROUTE-B %@ REGWALK HEAD[%@]%02zx=%@", tag,
                                 KRWHex64(cur), j * 8, KRWHex64(pw)]];
                         }
-                        // beta173: ANE-PRE-CHASE -- the record is part of
-                        // a larger node; the 3 heap pointers in PRE are
-                        // the graph links (0xfe1c/0xfe003e/0xfe22 bands).
-                        // Dump 7 words of each + inline-name check.
-                        for (int pi = 0; pi < 3; pi += 1) {
-                            uint64_t pt = pre[pi];
-                            if (!RouteBPointerPlausible(pt)) continue;
-                            for (size_t j = 0; j < 7; j += 1) {
-                                uint64_t pw = 0;
-                                [self routeBReadQword:pt + j * 8
-                                                value:&pw];
-                                if (pw)
+                        // beta174: ANE-REG-CHASE -- beta173 decoded the
+                        // PRE targets: [0]=0xfe1e40-band container (3
+                        // pointers), [1]=the 0x88-counter registry entry
+                        // (children at +0x18/+0x28/+0x30 in the 0xfe1d3d
+                        // band), [2]=a PAC'd node. Chase every plausible
+                        // heap child of all 3, 2 levels deep, 3 children
+                        // per node, dumping 7 words + inline name each.
+                        uint64_t chq[16];
+                        NSUInteger chqn = 0, chqi = 0;
+                        for (int pi = 0; pi < 3; pi += 1)
+                            if (RouteBPointerPlausible(pre[pi]) &&
+                                chqn < 16)
+                                chq[chqn++] = pre[pi];
+                        NSUInteger chlvl = 0;
+                        while (chqi < chqn && chlvl < 2) {
+                            NSUInteger lvlEnd = chqn;
+                            while (chqi < lvlEnd) {
+                                uint64_t pt = chq[chqi++];
+                                for (size_t j = 0; j < 7; j += 1) {
+                                    uint64_t pw = 0;
+                                    [self routeBReadQword:pt + j * 8
+                                                    value:&pw];
+                                    if (pw)
+                                        [self emit:[NSString stringWithFormat:
+                                            @"ROUTE-B %@ ANEPRE[%lu][%@]+%02zx=%@",
+                                            tag, (unsigned long)(chqi-1),
+                                            KRWHex64(pt), j * 8,
+                                            KRWHex64(pw)]];
+                                }
+                                char pname[41] = {0};
+                                int pprint = 1;
+                                for (size_t j = 2; j < 7; j += 1) {
+                                    uint64_t aw = 0;
+                                    [self routeBReadQword:pt + j * 8
+                                                    value:&aw];
+                                    memcpy(pname + (j - 2) * 8, &aw, 8);
+                                    for (int b = 0; b < 8; b += 1) {
+                                        unsigned char c =
+                                            (unsigned char)pname[(j-2)*8+b];
+                                        if (c != 0 && (c < 0x20 || c > 0x7e)) {
+                                            pprint = 0; break;
+                                        }
+                                    }
+                                    if (!pprint) break;
+                                }
+                                pname[40] = 0;
+                                if (pprint && pname[0])
                                     [self emit:[NSString stringWithFormat:
-                                        @"ROUTE-B %@ ANEPRE[%d][%@]+%02zx=%@",
-                                        tag, pi, KRWHex64(pt), j * 8,
-                                        KRWHex64(pw)]];
-                            }
-                            char pname[41] = {0};
-                            int pprint = 1;
-                            for (size_t j = 2; j < 7; j += 1) {
-                                uint64_t aw = 0;
-                                [self routeBReadQword:pt + j * 8
-                                                value:&aw];
-                                memcpy(pname + (j - 2) * 8, &aw, 8);
-                                for (int b = 0; b < 8; b += 1) {
-                                    unsigned char c =
-                                        (unsigned char)pname[(j-2)*8+b];
-                                    if (c != 0 && (c < 0x20 || c > 0x7e)) {
-                                        pprint = 0; break;
+                                        @"ROUTE-B %@ ANEPRE[%lu][%@] name='%s'",
+                                        tag, (unsigned long)(chqi-1),
+                                        KRWHex64(pt), pname]];
+                                // enqueue up to 3 plausible children
+                                NSUInteger kids = 0;
+                                for (size_t j = 0; j < 7 && kids < 3;
+                                     j += 1) {
+                                    uint64_t cw = 0;
+                                    [self routeBReadQword:pt + j * 8
+                                                    value:&cw];
+                                    if (!RouteBPointerPlausible(cw))
+                                        cw = RouteBStripPAC(cw);
+                                    if (RouteBPointerPlausible(cw) &&
+                                        chqn < 16) {
+                                        BOOL dup = NO;
+                                        for (NSUInteger q = 0; q < chqn;
+                                             q += 1)
+                                            if (chq[q] == cw) { dup = YES;
+                                                break; }
+                                        if (!dup)
+                                            chq[chqn++] = cw, kids++;
                                     }
                                 }
-                                if (!pprint) break;
                             }
-                            pname[40] = 0;
-                            if (pprint && pname[0])
-                                [self emit:[NSString stringWithFormat:
-                                    @"ROUTE-B %@ ANEPRE[%d][%@] name='%s'",
-                                    tag, pi, KRWHex64(pt), pname]];
+                            chlvl += 1;
                         }
+                        [self routeBCrumb:[NSString stringWithFormat:
+                            @"ROUTE-B %@ ANEPRE chase done nodes=%lu",
+                            tag, (unsigned long)chqn]];
                     }
                     uint64_t wnext = 0;
                     [self routeBReadQword:cur value:&wnext];
