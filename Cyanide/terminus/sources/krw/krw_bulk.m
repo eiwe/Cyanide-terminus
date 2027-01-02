@@ -1949,18 +1949,39 @@ typedef struct {
                         (unsigned long)classified, KRWHex64(t)]];
                 }
             }
-            // Container shape: plausible slots array + small mask.
+            // Container shape: plausible slots array + small mask, then
+            // PROBE it (beta88: beta86/87 both committed to shape-only
+            // misclassifications -- mask=0x30004 with an image-band slots
+            // array, then mask=1 with two unaligned slot values that all
+            // BAIL-SLOT'd, and the bad container swallowed the task-scan
+            // fallback). Probe: 2+ plausible+aligned nodes in the first 32
+            // slots, else keep classifying.
             uint64_t slots0 = RouteBStripPAC(w[0]);
             uint64_t mask0 = w[1] & 0xffffffffULL;
             if (!chaseSlots && mask0 > 0 && mask0 < 0x100000 &&
                 RouteBPointerPlausible(slots0)) {
-                chaseSlots = slots0;
-                chaseMask = mask0;
-                [self routeBCrumb:[NSString stringWithFormat:
-                    @"ROUTE-B %@ chase[%lu] CONTAINER obj=%@ slots=%@ "
-                    "mask=%llu", tag, (unsigned long)classified,
-                    KRWHex64(t), KRWHex64(slots0),
-                    (unsigned long long)mask0]];
+                NSUInteger goodNodes = 0;
+                for (uint64_t pslot = 0; pslot < 32; pslot += 1) {
+                    uint64_t pn =
+                        [self routeBReadStrip:slots0 + pslot * 8];
+                    if (!pn) continue;
+                    if (RouteBPointerPlausible(pn)) goodNodes += 1;
+                }
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ chase[%lu] container probe obj=%@ "
+                    "slots=%@ mask=%llu goodNodes=%lu", tag,
+                    (unsigned long)classified, KRWHex64(t),
+                    KRWHex64(slots0), (unsigned long long)mask0,
+                    (unsigned long)goodNodes]];
+                if (goodNodes >= 2) {
+                    chaseSlots = slots0;
+                    chaseMask = mask0;
+                    [self routeBCrumb:[NSString stringWithFormat:
+                        @"ROUTE-B %@ chase[%lu] CONTAINER obj=%@ slots=%@ "
+                        "mask=%llu", tag, (unsigned long)classified,
+                        KRWHex64(t), KRWHex64(slots0),
+                        (unsigned long long)mask0]];
+                }
             }
         }
         [self routeBCrumb:[NSString stringWithFormat:
