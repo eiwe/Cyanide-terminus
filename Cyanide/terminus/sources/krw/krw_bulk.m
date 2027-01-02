@@ -3901,6 +3901,47 @@ typedef struct {
                             zweep("regzone2",
                                 (pre[2] & ~0xfffULL) + 0x1000,
                                 0x40000 - 0x2000);
+                        // beta177: CONTAINER-FIELD DUMP -- beta176:
+                        // regzone1/2 both zhits=0 regions=0, so the
+                        // program resource is not in the registry zone
+                        // either (exclusion #2). The container
+                        // (chaseContainerObj) IS the ANE user client
+                        // (ANEPRE[2] back-references it twice). Dump its
+                        // +0x00..0xf8 (32 words) and chase up to 6
+                        // plausible pointers 1 level (7 words each):
+                        // the daemon connection + resource bind table
+                        // (+0x40 per the kext trace) hang off here.
+                        for (size_t j = 0; j < 32; j += 1) {
+                            uint64_t cw = 0;
+                            [self routeBReadQword:chaseContainerObj
+                                            + j * 8 value:&cw];
+                            if (cw)
+                                [self emit:[NSString stringWithFormat:
+                                    @"ROUTE-B %@ CONTAINER[%02zx]=%@", tag,
+                                    j * 8, KRWHex64(cw)]];
+                        }
+                        NSUInteger cchased = 0;
+                        for (size_t j = 0; j < 32 && cchased < 6;
+                             j += 1) {
+                            uint64_t cw = 0;
+                            [self routeBReadQword:chaseContainerObj
+                                            + j * 8 value:&cw];
+                            if (!RouteBPointerPlausible(cw))
+                                cw = RouteBStripPAC(cw);
+                            if (!RouteBPointerPlausible(cw)) continue;
+                            cchased += 1;
+                            for (size_t k = 0; k < 7; k += 1) {
+                                uint64_t kw = 0;
+                                [self routeBReadQword:cw + k * 8
+                                                value:&kw];
+                                if (kw)
+                                    [self emit:[NSString stringWithFormat:
+                                        @"ROUTE-B %@ CONTAINERCH[%lu][%02zx]"
+                                        "=%@", tag,
+                                        (unsigned long)cchased, k * 8,
+                                        KRWHex64(kw)]];
+                            }
+                        }
                     }
                     uint64_t wnext = 0;
                     [self routeBReadQword:cur value:&wnext];
