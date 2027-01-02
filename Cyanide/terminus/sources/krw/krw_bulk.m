@@ -2243,6 +2243,50 @@ typedef struct {
             @"                            ROUTE-B %@ shared +0x%02zx=%@", tag, off,
                             KRWHex64(sw)]];
                 }
+                // beta98: CHASE THE ENGINE STATE. The shared object is the
+                // global engine state (PAC(slots-0x1400), 0x20002, pointers,
+                // mach-time constants, image ptr). Chase every plausible
+                // pointer in it: dump target +0..0x38, vtreg + name check.
+                // ~10 pointers x 10 reads.
+                for (NSUInteger off = 0; off <= 0x80; off += 8) {
+                    uint64_t sw = 0;
+                    [self routeBReadQword:sharedObj + off value:&sw];
+                    uint64_t t = RouteBStripPAC(sw);
+                    if (!RouteBIsKernelVA(t)) continue;
+                    uint64_t band = (t >> 32) & 0xffff;
+                    if (band < 0xfd00 || band > 0xfeff) continue;
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ shared-chase +0x%02zx -> %@", tag, off,
+                        KRWHex64(t)]];
+                    for (size_t j = 0; j < 8; j += 1) {
+                        uint64_t hw = 0;
+                        [self routeBReadQword:t + j * 8 value:&hw];
+                        if (hw)
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ schase[%@] +%02zx=%@", tag,
+                                KRWHex64(t), j * 8, KRWHex64(hw)]];
+                    }
+                    uint64_t hit = [self routeBCheckANEObject:t tag:tag];
+                    if (hit && !uc) uc = hit;
+                }
+            }
+            // beta98: confirm the MetaClass names. gMetaClass @0xb7cc5e8
+            // (ANEClientHintsUserClient) / 0xb7cc5c0 (ANEClientHints);
+            // MetaClass+0x08 = name C-string pointer.
+            for (int g = 0; g < 2; g += 1) {
+                uint64_t mc = self.slide + (g == 0 ? 0xfffffe000b7cc5e8ULL
+                                                   : 0xfffffe000b7cc5c0ULL);
+                uint64_t namePtr = [self routeBReadStrip:mc + 8];
+                if (!RouteBPointerPlausible(namePtr)) continue;
+                uint64_t n0 = 0, n1 = 0;
+                [self routeBReadQword:namePtr value:&n0];
+                [self routeBReadQword:namePtr + 8 value:&n1];
+                char nm[33];
+                memcpy(nm, &n0, 8); memcpy(nm + 8, &n1, 8);
+                memcpy(nm + 16, &n0, 8); memcpy(nm + 24, &n1, 8);
+                nm[32] = 0;
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ mcname[%d]=%s", tag, g, nm]];
             }
         }
         if (chaseSlots) {
