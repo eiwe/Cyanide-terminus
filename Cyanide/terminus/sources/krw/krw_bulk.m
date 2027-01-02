@@ -1365,9 +1365,10 @@ static void routeBDbgWriteR(void) {
         if (r <= 0) break;
         off += r;
     }
-    // beta126/127: FSYNC every 32nd write (the pull is disk-level; a
-    // page-cache-only file pulls 0 bytes). Loss window <= 32 reads.
-    if ((routeBDbgSeq & 31) == 0) fsync(routeBDbgFd);
+    // beta134: FSYNC every 128th write (the pull is disk-level; a
+    // page-cache-only file pulls 0 bytes). Loss window <= 128 reads;
+    // 3x fewer fsyncs = 3x less path slowdown.
+    if ((routeBDbgSeq & 127) == 0) fsync(routeBDbgFd);
 }
 
 - (BOOL)routeBReadQword:(uint64_t)address value:(uint64_t *)out {
@@ -2337,8 +2338,15 @@ typedef struct {
             // slots, else keep classifying.
             uint64_t slots0 = RouteBStripPAC(w[0]);
             uint64_t mask0 = w[1] & 0xffffffffULL;
-            if (!chaseSlots && mask0 > 0 && mask0 < 0x100000 &&
-                RouteBPointerPlausible(slots0)) {
+            // beta134: PROBE BUDGET 16. Chain-0501: seq hit 12288+ --
+            // ~210 targets looked container-shaped before the commit and
+            // each burned a 32-slot probe (~6.8k reads, the mystery bulk
+            // of the pass). The container commits at chase[1] on every
+            // clean boot; 16 failed probes are plenty.
+            static NSUInteger sProbeBudget = 16;
+            if (!chaseSlots && sProbeBudget > 0 && mask0 > 0 &&
+                mask0 < 0x100000 && RouteBPointerPlausible(slots0)) {
+                sProbeBudget -= 1;
                 // beta89: dump every node the probe sees (offset+value) --
                 // beta88 only counted, and the good nodes live past mask=1.
                 NSUInteger goodNodes = 0;
