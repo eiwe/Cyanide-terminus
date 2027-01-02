@@ -2580,6 +2580,50 @@ typedef struct {
                 uint64_t hit = [self routeBCheckANEObject:node tag:tag];
                 if (hit && !uc) uc = hit;
             }
+            // beta101: THE VALUE BAND. The container's record array
+            // (+0x600.., 0x20-stride {PAC(slots), counter, PAC(val),
+            // heapPtr}) holds values that are INTERIOR pointers into the
+            // 0xfe0046d-474/47ea band -- the same band the slot table
+            // references. The ANE program/resource object should be a
+            // value-band object. Dump (val-0x40)..(val+0x40) and vtable-
+            // check EVERY 8-byte slot (the object header may sit before
+            // the interior pointer). ~16 values x 20 reads.
+            NSMutableSet<NSNumber *> *valSeen = [NSMutableSet set];
+            NSUInteger valDumped = 0;
+            for (size_t off = 0x600; off <= 0x800; off += 0x20) {
+                if (valDumped >= 20) break;
+                uint64_t raw = 0;
+                [self routeBReadQword:cobj + off + 0x10 value:&raw];
+                uint64_t val = RouteBStripPAC(raw);
+                if (!RouteBIsKernelVA(val)) continue;
+                uint64_t band = (val >> 32) & 0xffff;
+                if (band < 0xfd00 || band > 0xfeff) continue;
+                NSNumber *key = @(val & ~0x3ffULL);
+                if ([valSeen containsObject:key]) continue;
+                [valSeen addObject:key];
+                valDumped += 1;
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ val[%lu] rec=+0x%03zx val=%@", tag,
+                    (unsigned long)valDumped, off, KRWHex64(val)]];
+                for (size_t j = 0; j < 16; j += 1) {
+                    uint64_t hw = 0;
+                    uint64_t a = val - 0x40 + j * 8;
+                    [self routeBReadQword:a value:&hw];
+                    if (hw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ val[%lu] %+03zx=%@", tag,
+                            (unsigned long)valDumped,
+                            (ssize_t)(a - val), KRWHex64(hw)]];
+                    if (RouteBANEVtableRegion(hw, self.slide))
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ val[%lu] VT-REG at %+03zx v=%@", tag,
+                            (unsigned long)valDumped,
+                            (ssize_t)(a - val), KRWHex64(hw)]];
+                }
+            }
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ val-chase done dumped=%lu", tag,
+                (unsigned long)valDumped]];
         }
     } else {
         uint64_t hints = [self routeBReadStrip:uc + 0x80];
