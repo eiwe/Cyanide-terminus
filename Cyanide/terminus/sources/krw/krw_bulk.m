@@ -2668,49 +2668,14 @@ typedef struct {
                     @"ROUTE-B %@ val[%lu] rec=+0x%03zx val=%@ nz=%lu fl=%lu",
                     tag, (unsigned long)valDumped, off, KRWHex64(val),
                     (unsigned long)valNonzero, (unsigned long)valFailed]];
-                // beta104: BACK-REFERENCE SCAN. The val band is a string
-                // heap (chain-225536: "ANE RD/WR/DCS", "ATC1 RD/WR",
-                // "GFX0/1", "dcpext 1", "BW Monitor", "iommu-mapper",
-                // "ApplePMPv2RegistryEntry"). Find the objects that
-                // REFERENCE this name string: scan +-0x800 around val for
-                // a qword pointing into [val-0x40, val+0x40], then dump
-                // the referencing object's context. ~512 reads/val.
-                uint64_t refLo = val - 0x40, refHi = val + 0x40;
-                NSUInteger refs = 0;
-                for (int64_t d = -0x800; d <= 0x800; d += 8) {
-                    uint64_t w = 0;
-                    uint64_t a = (val & ~0x7ULL) + (uint64_t)d;
-                    if (![self routeBReadQword:a value:&w]) continue;
-                    uint64_t s = RouteBStripPAC(w);
-                    if (s < refLo || s >= refHi) continue;
-                    refs += 1;
-                    [self emit:[NSString stringWithFormat:
-                        @"ROUTE-B %@ val[%lu] ref#%lu at %+ld <- %@", tag,
-                        (unsigned long)valDumped, (unsigned long)refs,
-                        (long)d, KRWHex64(w)]];
-                    if (refs <= 6) {
-                        for (int64_t c = -0x20; c <= 0x40; c += 8) {
-                            uint64_t cw = 0;
-                            uint64_t ca = a + (uint64_t)c;
-                            if (![self routeBReadQword:ca value:&cw]) continue;
-                            if (cw)
-                                [self emit:[NSString stringWithFormat:
-                                    @"ROUTE-B %@ val[%lu] ref%+ld@%+ld=%@", tag,
-                                    (unsigned long)valDumped, (long)d,
-                                    (long)c, KRWHex64(cw)]];
-                            if (RouteBANEVtableRegion(cw, self.slide))
-                                [self emit:[NSString stringWithFormat:
-                                    @"ROUTE-B %@ val[%lu] ref%+ld@%+ld VT-REG=%@",
-                                    tag, (unsigned long)valDumped, (long)d,
-                                    (long)c, KRWHex64(cw)]];
-                        }
-                    }
-                    if (refs >= 12) break;
-                }
-                if (refs)
-                    [self routeBCrumb:[NSString stringWithFormat:
-                        @"ROUTE-B %@ val[%lu] refs=%lu", tag,
-                        (unsigned long)valDumped, (unsigned long)refs]];
+                // beta104 back-reference scan (+-0x800 for qwords into
+                // the string) REMOVED in beta110: PROVEN EXHAUSTED -- zero
+                // refs across all 14 vals in chain-225536, and the ~7k
+                // extra reads are exactly the bomb exposure that killed
+                // chains 010424/004716 (path+worker froze mid-val-chase,
+                // physical-aperture fault 0x...0c8c = same site as 222911).
+                // beta103's shape (val-chase = 14x16 reads, DONE in 26 ms
+                // after the window touch) is the one that SURVIVED.
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ val-chase done dumped=%lu", tag,
