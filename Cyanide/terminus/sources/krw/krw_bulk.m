@@ -1393,6 +1393,28 @@ static void RouteBCollectRecF2(uint64_t v) {
         if (gRouteBRecF2[i] == c) return;
     if (gRouteBRecF2N < 32) gRouteBRecF2[gRouteBRecF2N++] = c;
 }
+// beta159: the RECORD-array field-3 objects (cobj+0x618/0x638/0x658/
+// 0x678... = the 0xfe2e97 band in chain-0852 -- the record's field-3
+// objects, NEVER swept; RECSWEEP collected them (gRouteBRec18) but only
+// the first 16, and the 32-cap here is fresh).
+static uint64_t gRouteBRecF3[32];
+static NSUInteger gRouteBRecF3N = 0;
+static void RouteBCollectRecF3(uint64_t v) {
+    if (!RouteBPointerPlausible(v)) return;
+    uint64_t band = (v >> 32) & 0xffff;
+    if (band < 0xfd00 || band > 0xfeff) return;
+    for (NSUInteger i = 0; i < gRouteBRecF3N; i += 1)
+        if (gRouteBRecF3[i] == v) return;
+    if (gRouteBRecF3N < 32) gRouteBRecF3[gRouteBRecF3N++] = v;
+}
+    uint64_t c = RouteBStripPAC(v);
+    if (!RouteBPointerPlausible(c)) return;
+    uint64_t band = (c >> 32) & 0xffff;
+    if (band < 0xfd00 || band > 0xfeff) return;
+    for (NSUInteger i = 0; i < gRouteBRecF2N; i += 1)
+        if (gRouteBRecF2[i] == c) return;
+    if (gRouteBRecF2N < 32) gRouteBRecF2[gRouteBRecF2N++] = c;
+}
 static void RouteBCollectRecVal7(uint64_t v) {
     if (!RouteBPointerPlausible(v)) return;
     uint64_t band = (v >> 32) & 0xffff;
@@ -3224,6 +3246,10 @@ typedef struct {
                 if (off >= 0x610 && off <= 0x7f0 &&
                     ((off - 0x610) % 0x20) == 0)
                     RouteBCollectRecF2(w);
+                // beta159: the field-3 objects (0x618, 0x638, 0x658, ...).
+                if (off >= 0x618 && off <= 0x7f8 &&
+                    ((off - 0x618) % 0x20) == 0)
+                    RouteBCollectRecF3(w);
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ cnode dump done", tag]];
@@ -3519,6 +3545,16 @@ typedef struct {
                 zweep("recf2", gRouteBRecF2[fi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECF2SWEEP done", tag]];
+            // beta159: the RECORD-array field-3 objects (cobj+0x618/0x638/
+            // 0x658... -- the record's field-3 objects). Sweep each
+            // +/-0x200.
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ RECF3SWEEP start n=%lu", tag,
+                (unsigned long)gRouteBRecF3N]];
+            for (NSUInteger fi = 0; fi < gRouteBRecF3N; fi += 1)
+                zweep("recf3", gRouteBRecF3[fi], 0x200);
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ RECF3SWEEP done", tag]];
             // beta145: the 0xfe2513 window band (the program-load heap per
             // the kext trace). Sweep the first 16 distinct objects, each
             // +/-0x100 (256 reads each = 4k total).
