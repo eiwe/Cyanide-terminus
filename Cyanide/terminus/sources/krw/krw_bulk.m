@@ -2586,7 +2586,16 @@ typedef struct {
     // runtime, PAC-signed in memory -- compare the stripped value).
     // beta84: demoted behind the window chase + task scan; +-1MB (the
     // 6 s budget at ~87 us/read only ever covered ~7% of +-8MB anyway).
-    if (anedProc && !uc && !chaseSlots && !chaseResources.count) {
+    // beta131: GATE the heap-scan + DFS block. DFS visited 1302-1396 with
+    // uc=(none) in EVERY run and it is the freeze zone of the boots whose
+    // window chase did not commit early (chain-0410/0433: 8.6k reads,
+    // seq 2662->11264+, freeze inside DFS ~20 ms after chase done). The
+    // container is always found via the window chase or the hints path;
+    // the heap discovery is a beta78-99 fallback that never paid. XTASK
+    // (zero hits in every run since beta99) gets the same gate.
+    static const BOOL kRouteBHeapDiscovery = NO;
+    if (anedProc && !uc && (!chaseSlots || kRouteBHeapDiscovery) &&
+        !chaseResources.count) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ heap-scan start center=%@ span=+-1MB", tag,
             KRWHex64(anedProc & ~0xfffffULL)]];
@@ -2751,7 +2760,7 @@ typedef struct {
     // next emit after read 3488 mallocs -> the SMEAR-corrupted zone hangs
     // it). Same guard disease as struct dump/DFS. Re-enable manually for
     // a forensic pass.
-    if (!uc && !chaseSlots) {
+    if (!uc && (!chaseSlots || kRouteBHeapDiscovery)) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ XTASK: vtable-region scan all procs", tag]];
         entry = [self routeBReadStrip:head + kRouteBProcListOff];
