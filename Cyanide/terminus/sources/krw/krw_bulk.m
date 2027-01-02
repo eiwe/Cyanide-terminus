@@ -1960,12 +1960,24 @@ typedef struct {
             uint64_t mask0 = w[1] & 0xffffffffULL;
             if (!chaseSlots && mask0 > 0 && mask0 < 0x100000 &&
                 RouteBPointerPlausible(slots0)) {
+                // beta89: dump every node the probe sees (offset+value) --
+                // beta88 only counted, and the good nodes live past mask=1.
                 NSUInteger goodNodes = 0;
                 for (uint64_t pslot = 0; pslot < 32; pslot += 1) {
                     uint64_t pn =
                         [self routeBReadStrip:slots0 + pslot * 8];
                     if (!pn) continue;
-                    if (RouteBPointerPlausible(pn)) goodNodes += 1;
+                    if (RouteBPointerPlausible(pn)) {
+                        goodNodes += 1;
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ probe node slot=%llu -> %@", tag,
+                            (unsigned long long)pslot, KRWHex64(pn)]];
+                    } else if (goodNodes + (32 - pslot) >= 2) {
+                        // log implausible ones too while still in reach
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ probe BAD slot=%llu -> %@", tag,
+                            (unsigned long long)pslot, KRWHex64(pn)]];
+                    }
                 }
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ chase[%lu] container probe obj=%@ "
@@ -2218,7 +2230,11 @@ typedef struct {
     uint64_t firstBaked = 0;
     NSUInteger firstBakedOff = 0;
     NSUInteger nodeBails = 0;
-    for (uint64_t slot = 0; slot <= mask; slot += 1) {
+    // beta89: the chased container's mask field is unreliable (static table,
+    // mask=1) while the probe found real nodes at slots 2..31 -- walk
+    // max(mask, 31).
+    const uint64_t slotEnd = mask > 31 ? mask : 31;
+    for (uint64_t slot = 0; slot <= slotEnd; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
         if (!node) continue;
         // beta87 Law-2/4/5 gate (panic 185522: copy_validate 162944 family
