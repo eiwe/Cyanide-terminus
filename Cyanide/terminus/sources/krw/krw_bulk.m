@@ -9,6 +9,7 @@
 #import <unistd.h>
 #import <sys/time.h>
 #import <pthread.h>
+#import <errno.h>
 #import <fcntl.h>
 
 // libproc.h is not on this target's header search path; proc_listallpids
@@ -1272,9 +1273,14 @@ static void routeBDbgOpenFd(void) {
 }
 
 static void routeBDbgStart(void) {
-    routeBDbgOpenFd();   // beta120: open at path start, like the sidecar
-    pthread_create(&routeBDbgTidG, NULL, routeBDbgThread, NULL);
+    // beta123: open only -- the watchdog thread is RETIRED (two writers
+    // on one fd, and it never wrote a line in two runs). The path thread
+    // is the only writer now.
+    routeBDbgOpenFd();
 }
+
+volatile long routeBDbgWr = 0;    // beta123: last write() return
+volatile int  routeBDbgErrn = 0;  // beta123: errno after it
 
 // beta120: unconditional heartbeat every 50 ms (proves the watchdog is
 // ALIVE even when seq/phase stop changing) + change lines, fsync every 32
@@ -1335,8 +1341,13 @@ static void routeBDbgWriteR(void) {
                      (unsigned long long)routeBDbgAddr);
     if (n <= 0) return;
     ssize_t off = 0;
-    while (off < n)
-        off += write(routeBDbgFd, buf + off, (size_t)n - (size_t)off);
+    while (off < n) {
+        ssize_t r = write(routeBDbgFd, buf + off, (size_t)n - (size_t)off);
+        routeBDbgWr = r;
+        routeBDbgErrn = r < 0 ? errno : 0;
+        if (r <= 0) break;
+        off += r;
+    }
 }
 
 - (BOOL)routeBReadQword:(uint64_t)address value:(uint64_t *)out {
@@ -1391,13 +1402,14 @@ static void routeBDbgWriteR(void) {
         gettimeofday(&tv, NULL);
         // beta120: the crumb line carries the path's read seq/last address
         // -- at the freeze crumb this names the last successful read.
-        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] seq=%llu addr=%#llx dbgfd=%d %s\n",
+        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] seq=%llu addr=%#llx dbgfd=%d wr=%ld er=%d %s\n",
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 86400) / 3600,
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 3600) / 60,
             (unsigned long long)(tv.tv_sec + 2209161600ULL) % 60,
             (long)(tv.tv_usec / 1000),
             (unsigned long long)routeBDbgSeq,
-            (unsigned long long)routeBDbgAddr, routeBDbgFd, line.UTF8String];
+            (unsigned long long)routeBDbgAddr, routeBDbgFd,
+            routeBDbgWr, routeBDbgErrn, line.UTF8String];
         const char *b = stamped.UTF8String;
         ssize_t off = 0;
         while (off < (ssize_t)strlen(b))
