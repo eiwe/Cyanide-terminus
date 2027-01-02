@@ -1266,6 +1266,39 @@ static BOOL RouteBVtableHit(uint64_t storedVptr, uint64_t expectedLinkVA,
 - (void)routeBCrumb:(NSString *)line {
     [self emit:line];
     log_force_flush();
+    // beta114: PATH-OWNED CRASH-DURABLE SIDECAR. The worker-wedge forensics
+    // (chains 010424/011604/012941/014136/015446: hb tick stops at the
+    // freeze instant, queue empty, path silent) prove the WORKER wedges on
+    // a stuck flush/fsync -- but the path's queue drops when full and its
+    // reads are DONTWAIT, so NOTHING on the path can block: the path was
+    // very likely COMPLETING every run, invisibly, into a queue nobody
+    // drains. Each crumb now also goes straight to Documents/routeB-final.log
+    // via raw write()+fsync() on a path-owned fd -- no stdio, no queue,
+    // no worker, no log_mutex. If the path completes, the DONE crumb's
+    // fsync persists the whole file; if a crumb fsync wedges, the path
+    // freezes AT that crumb with its bytes already in the page cache.
+    static int finalFd = -1;
+    if (finalFd < 0) {
+        NSString *docs = NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *p = [docs stringByAppendingPathComponent:@"routeB-final.log"];
+        finalFd = open(p.fileSystemRepresentation,
+                       O_WRONLY | O_CREAT | O_APPEND, 0644);
+    }
+    if (finalFd >= 0) {
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] %s\n",
+            (unsigned long long)((tv.tv_sec + 2209161600ULL) % 86400) / 3600,
+            (unsigned long long)((tv.tv_sec + 2209161600ULL) % 3600) / 60,
+            (unsigned long long)(tv.tv_sec + 2209161600ULL) % 60,
+            (long)(tv.tv_usec / 1000), line.UTF8String];
+        const char *b = stamped.UTF8String;
+        ssize_t off = 0;
+        while (off < (ssize_t)strlen(b))
+            off += write(finalFd, b + off, strlen(b) - (size_t)off);
+        fsync(finalFd);
+    }
 }
 
 // Law-2 gated list advance: read entry->p_list.next, strip, and only
