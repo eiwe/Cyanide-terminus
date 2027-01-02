@@ -3745,11 +3745,16 @@ typedef struct {
                     uint64_t aw = 0;
                     [self routeBReadQword:robj + j * 8 value:&aw];
                     memcpy(aname + (j - 2) * 8, &aw, 8);
-                    for (int b = 0; b < 8; b += 1)
-                        if (aw && (aname[(j - 2) * 8 + b] < 0x20 ||
-                            aname[(j - 2) * 8 + b] > 0x7e)) {
+                    for (int b = 0; b < 8; b += 1) {
+                        unsigned char c =
+                            (unsigned char)aname[(j - 2) * 8 + b];
+                        // beta171: NUL is allowed (string terminators --
+                        // beta170's check rejected "Access\0\0" and the
+                        // ANE/NAND/NVMe entries never fired).
+                        if (c != 0 && (c < 0x20 || c > 0x7e)) {
                             aprint = 0; break;
                         }
+                    }
                     if (!aprint) break;
                 }
                 aname[40] = 0;
