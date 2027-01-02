@@ -3887,12 +3887,20 @@ typedef struct {
                         // Sweep +/-0x40000 around each (64 pages each):
                         // if the ANE program resource lives in this
                         // registry zone, a VTHIT will fire.
+                        // beta176: skip the boundary pages -- chain-
+                        // 123451's regzone2 died on its FIRST read:
+                        // panic-full-123532 zalloc.c:1272 "buffer overflows
+                        // object of size 0" at the page-aligned base
+                        // (a zero-size/per-cpu zone object sits on the
+                        // boundary). Sweep base+0x1000, half-0x2000.
                         if (RouteBPointerPlausible(pre[1]))
                             zweep("regzone1",
-                                pre[1] & ~0xfffULL, 0x40000);
+                                (pre[1] & ~0xfffULL) + 0x1000,
+                                0x40000 - 0x2000);
                         if (RouteBPointerPlausible(pre[2]))
                             zweep("regzone2",
-                                pre[2] & ~0xfffULL, 0x40000);
+                                (pre[2] & ~0xfffULL) + 0x1000,
+                                0x40000 - 0x2000);
                     }
                     uint64_t wnext = 0;
                     [self routeBReadQword:cur value:&wnext];
