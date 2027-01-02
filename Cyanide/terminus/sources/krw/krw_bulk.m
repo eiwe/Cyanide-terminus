@@ -3131,22 +3131,36 @@ typedef struct {
     // the window chase already cover this ground with zero yield. Skip it
     // entirely when the container committed -- run it only as a container
     // miss last resort.
-    if (anedProc && !uc && !chaseSlots) {
-        [self routeBCrumb:[NSString stringWithFormat:
-            @"ROUTE-B %@ struct dump start proc=%@", tag, KRWHex64(anedProc)]];
-        for (NSUInteger off = 0; off <= 0x400; off += 8) {
-            uint64_t word = 0;
-            [self routeBReadQword:anedProc + off value:&word];
-            if (word) {
-                [self emit:[NSString stringWithFormat:
-                    @"ROUTE-B struct +0x%03zx=%@", off, KRWHex64(word)]];
+    if (anedProc && !uc) {
+        // beta182: RE-ENABLE the task scan with the container committed.
+        // beta103 gated this whole block behind !chaseSlots because the
+        // struct dump + proc sweep were 3/3 deterministic carrier death
+        // (pre-settle: first qword emits, the +0x008 read stalls the
+        // socket, fuse panic ~25s). The beta166 1200ms settle lands the
+        // bomb before this point, and the fast walk flags aned every boot
+        // ("fast proc#227 aned <== ANED") -- but with chaseSlots true the
+        // task scan never ran in ~60 betas. Run routeBScanTaskForANEClient
+        // via p_task; keep the struct dump + proc sweep as container-miss
+        // last resorts only.
+        if (!chaseSlots) {
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ struct dump start proc=%@", tag,
+                KRWHex64(anedProc)]];
+            for (NSUInteger off = 0; off <= 0x400; off += 8) {
+                uint64_t word = 0;
+                [self routeBReadQword:anedProc + off value:&word];
+                if (word) {
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B struct +0x%03zx=%@", off,
+                        KRWHex64(word)]];
+                }
             }
         }
         uint64_t task = [self routeBReadStrip:anedProc + kRouteBProcTaskOff];
         if (RouteBPointerPlausible(task)) {
             uc = [self routeBScanTaskForANEClient:task tag:tag verbose:YES];
         }
-        if (!uc) {
+        if (!uc && !chaseSlots) {
             // Sweep every canonical kernel pointer in the proc struct.
             NSUInteger sweepStart = mach_absolute_time();
             for (NSUInteger off = 0; off <= 0x400 && !uc; off += 8) {
