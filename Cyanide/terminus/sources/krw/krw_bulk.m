@@ -3075,8 +3075,13 @@ typedef struct {
     // beta102: mask can be garbage (chain-221521: mask=196612 -> ~196k
     // slot reads of fuse exposure). The probe's real nodes sat <=31;
     // cap the walk at 4096 slots.
+    // beta137: cap 4096 -> 64. Real nodes sat at slots 3-29 in EVERY
+    // clean run; the garbage-mask boots (chain-221521 mask=196612,
+    // 052424/053636) burned the 4096-slot exploration = ~5k reads
+    // (~25 ms) -- the deterministic freeze zone (both runs died at
+    // exactly seq 6656, ~5k reads after chase done at 1687).
     uint64_t slotEnd = mask > 31 ? mask : 31;
-    if (slotEnd > 4096) slotEnd = 4096;
+    if (slotEnd > 64) slotEnd = 64;
     for (uint64_t slot = 0; slot <= slotEnd; slot += 1) {
         uint64_t node = [self routeBReadStrip:slots + slot * 8];
         if ((slot & 511) == 511) {
