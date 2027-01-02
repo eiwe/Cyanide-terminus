@@ -211,13 +211,18 @@ static void *log_flush_worker_main(void *arg) {
     uint64_t hbTick = 0;
     for (;;) {
         uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
-        int qi = log_q_idx ^ 1;
+        int qi;
         NSUInteger n;
         FILE *chain;
         uint64_t lastChain, lastLive, interval;
         int pendChain, pendLive;
         log_flush_worker_busy = 1;
         pthread_mutex_lock(&log_mutex);
+        // beta109 fix: drain the queue the WRITER is on and flip -- the
+        // old `log_q_idx ^ 1` drained the queue the writer never writes
+        // (chain-004053: worker alive at tick 1055, q0=36 stuck forever).
+        qi = log_q_idx;
+        log_q_idx ^= 1;
         n = log_q_count[qi];
         log_q_count[qi] = 0;
         chain = log_file;
