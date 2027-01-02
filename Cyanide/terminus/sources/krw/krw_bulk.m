@@ -3256,11 +3256,13 @@ typedef struct {
                 if (off >= 0x618 && off <= 0x7f8 &&
                     ((off - 0x618) % 0x20) == 0)
                     RouteBCollectRecF3(w);
-            // beta160: the container itself (win+0xb70) -> collect its
-            // band for the 0x4000-page sweep.
-            if (off == 0xb70)
-                RouteBCollectContBand(w);
             }
+            // beta160b: the container itself (win+0xb70 = the chased
+            // container) -> collect its band for the 0x4000-page sweep.
+            // (The cnode dump loop runs 0x600-0x800 only, so the 0xb70
+            // check above never fires there.)
+            if (chaseContainerObj)
+                RouteBCollectContBand(chaseContainerObj);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ cnode dump done", tag]];
             // beta142: stride 0x10 -> 0x20. The record array at
