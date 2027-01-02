@@ -1283,6 +1283,24 @@ static NSUInteger gRouteBBandNSwept = 0;
 // value objects, NEVER chased; the +0x18 raw-heap sweep missed them).
 static uint64_t gRouteBRecVal[32];
 static NSUInteger gRouteBRecValN = 0;
+// beta149: the win+0x10xx record-field objects (win+0x1000/0x1028/0x1050/
+// 0x1078/0x10a0/0x10c8... = the 0xfe214fc4 band in chain-0738 -- the
+// window array's own record objects, NEVER chased; the win-band collector
+// missed them because they were filtered as "win neighbourhood"? No --
+// they ARE in the window's 0x1000..0x1528 span but the collector runs on
+// the window CHASE targets (plausible, non-win-band). The 0xfe214fc4
+// objects are plausible but were never collected (the win dump emits them
+// but the collector only sees the chase TARGETS). Collect here.
+static uint64_t gRouteBRecVal3[32];
+static NSUInteger gRouteBRecVal3N = 0;
+static void RouteBCollectRecVal3(uint64_t v) {
+    if (!RouteBPointerPlausible(v)) return;
+    uint64_t band = (v >> 32) & 0xffff;
+    if (band < 0xfd00 || band > 0xfeff) return;
+    for (NSUInteger i = 0; i < gRouteBRecVal3N; i += 1)
+        if (gRouteBRecVal3[i] == v) return;
+    if (gRouteBRecVal3N < 32) gRouteBRecVal3[gRouteBRecVal3N++] = v;
+}
 static void RouteBCollectRecVal(uint64_t v) {
     uint64_t c = RouteBStripPAC(v);
     if (!RouteBPointerPlausible(c)) return;
@@ -2264,6 +2282,8 @@ typedef struct {
             if (!word) continue;
             [self emit:[NSString stringWithFormat:
                 @"ROUTE-B %@ win +0x%03zx=%@", tag, off, KRWHex64(word)]];
+            // beta149: collect the win+0x10xx record-field objects.
+            RouteBCollectRecVal3(word);
             uint64_t t = RouteBStripPAC(word);
             if (!RouteBPointerPlausible(t)) continue;
             // Skip pointers landing back in the image (window neighbourhood).
@@ -3244,6 +3264,16 @@ typedef struct {
                 zweep("recval", gRouteBRecVal[vi], 0x200);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECVALSWEEP done", tag]];
+            // beta149: the win+0x10xx record-field objects (the
+            // 0xfe214fc4 band -- the window array's own record objects).
+            // Sweep each +/-0x200.
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ REC3SWEEP start n=%lu", tag,
+                (unsigned long)gRouteBRecVal3N]];
+            for (NSUInteger vi = 0; vi < gRouteBRecVal3N; vi += 1)
+                zweep("rec3", gRouteBRecVal3[vi], 0x200);
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ REC3SWEEP done", tag]];
             // beta145: the 0xfe2513 window band (the program-load heap per
             // the kext trace). Sweep the first 16 distinct objects, each
             // +/-0x100 (256 reads each = 4k total).
