@@ -3729,66 +3729,86 @@ typedef struct {
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECDF DFS done", tag]];
-            // beta170: REGCHASE -- every census object with a printable
-            // name at +0x10..0x30, two levels, 7 words each. (beta169's
-            // ANE filter never fired: census[0] is
-            // "com.apple.driver.AppleNANDConfigAccess" -- NAND, not ANE;
-            // I misread '.AppleNA'+'NDConfig'.) The 0xfe0037 band is a
-            // driver-name registry list (NANDConfigAccess, NVMe, ...);
-            // chasing every named entry maps the chain structure, and an
-            // ANE-named entry on any boot gets caught too.
-            for (NSUInteger di = 0; di < gRouteBRecVal7N; di += 1) {
-                uint64_t robj = gRouteBRecVal7[di];
-                char aname[41] = {0};
-                int aprint = 1;
-                for (size_t j = 2; j < 7; j += 1) {
-                    uint64_t aw = 0;
-                    [self routeBReadQword:robj + j * 8 value:&aw];
-                    memcpy(aname + (j - 2) * 8, &aw, 8);
-                    for (int b = 0; b < 8; b += 1) {
-                        unsigned char c =
-                            (unsigned char)aname[(j - 2) * 8 + b];
-                        // beta171: NUL is allowed (string terminators --
-                        // beta170's check rejected "Access\0\0" and the
-                        // ANE/NAND/NVMe entries never fired).
-                        if (c != 0 && (c < 0x20 || c > 0x7e)) {
-                            aprint = 0; break;
+            // beta172: REGWALK -- beta171 decoded the record shape:
+            // {next, counter 0x000000XX00000001, name[40] inline}, and
+            // +0x00 is the NEXT entry of the driver-name registry list
+            // (NANDConfigAccess -> AppleSPIMI -> AppleD?alogPMU, counters
+            // 0x92/0x9e/0x9d). Walk the whole list (~160 records, 6 reads
+            // each), emit every name, and dump the 4 words BEFORE an
+            // ANE-named record (the node likely extends backwards -- the
+            // service pointer may sit right before the next pointer).
+            {
+                uint64_t wstart = 0;
+                for (NSUInteger di = 0;
+                     di < gRouteBRecVal7N && !wstart; di += 1) {
+                    uint64_t rn = 0;
+                    [self routeBReadQword:gRouteBRecVal7[di] + 0x10
+                                    value:&rn];
+                    if (rn == 0x6c7070612e6d6f63ULL)  // "com.appl"
+                        wstart = gRouteBRecVal7[di];
+                }
+                if (!wstart) {
+                    for (NSUInteger di = 0;
+                         di < gRouteBRecVal7N && !wstart; di += 1) {
+                        uint64_t rn = 0;
+                        [self routeBReadQword:gRouteBRecVal7[di] value:&rn];
+                        if (RouteBPointerPlausible(rn))
+                            wstart = rn;
+                    }
+                }
+                uint64_t cur = wstart;
+                NSUInteger hops = 0;
+                while (cur && hops < 200) {
+                    char wname[41] = {0};
+                    int wprint = 1;
+                    for (size_t j = 2; j < 7; j += 1) {
+                        uint64_t aw = 0;
+                        [self routeBReadQword:cur + j * 8 value:&aw];
+                        memcpy(wname + (j - 2) * 8, &aw, 8);
+                        for (int b = 0; b < 8; b += 1) {
+                            unsigned char c =
+                                (unsigned char)wname[(j - 2) * 8 + b];
+                            if (c != 0 && (c < 0x20 || c > 0x7e)) {
+                                wprint = 0; break;
+                            }
+                        }
+                        if (!wprint) break;
+                    }
+                    wname[40] = 0;
+                    if (!wprint || !wname[0]) break;
+                    uint64_t wctr = 0;
+                    [self routeBReadQword:cur + 0x8 value:&wctr];
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ REGWALK[%lu] ctr=%016llx '%s'", tag,
+                        (unsigned long)hops,
+                        (unsigned long long)(wctr & 0xffffffff), wname]];
+                    BOOL wane = strstr(wname, "ANE") != NULL;
+                    if (wane) {
+                        for (size_t j = 0; j < 4; j += 1) {
+                            uint64_t pw = 0;
+                            [self routeBReadQword:cur - 0x20 + j * 8
+                                            value:&pw];
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ REGWALK PRE[%@]%02zx=%@", tag,
+                                KRWHex64(cur), j * 8, KRWHex64(pw)]];
+                        }
+                        for (size_t j = 0; j < 2; j += 1) {
+                            uint64_t pw = 0;
+                            [self routeBReadQword:cur + j * 8 value:&pw];
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ REGWALK HEAD[%@]%02zx=%@", tag,
+                                KRWHex64(cur), j * 8, KRWHex64(pw)]];
                         }
                     }
-                    if (!aprint) break;
+                    uint64_t wnext = 0;
+                    [self routeBReadQword:cur value:&wnext];
+                    if (!RouteBPointerPlausible(wnext)) break;
+                    cur = wnext;
+                    hops += 1;
                 }
-                aname[40] = 0;
-                if (!aprint || !aname[0]) continue;
                 [self routeBCrumb:[NSString stringWithFormat:
-                    @"ROUTE-B %@ REGCHASE entry='%s' obj=%@", tag,
-                    aname, KRWHex64(robj)]];
-                uint64_t lvl1 = 0;
-                [self routeBReadQword:robj value:&lvl1];
-                if (!RouteBPointerPlausible(lvl1)) {
-                    lvl1 = RouteBStripPAC(lvl1);
-                    if (!RouteBPointerPlausible(lvl1)) continue;
-                }
-                for (size_t j = 0; j < 7; j += 1) {
-                    uint64_t lw = 0;
-                    [self routeBReadQword:lvl1 + j * 8 value:&lw];
-                    if (lw)
-                        [self emit:[NSString stringWithFormat:
-                            @"ROUTE-B %@ REGCHASE L1[%@]+%02zx=%@", tag,
-                            KRWHex64(lvl1), j * 8, KRWHex64(lw)]];
-                }
-                uint64_t lvl2 = 0;
-                [self routeBReadQword:lvl1 value:&lvl2];
-                if (RouteBPointerPlausible(lvl2)) {
-                    for (size_t j = 0; j < 7; j += 1) {
-                        uint64_t lw = 0;
-                        [self routeBReadQword:lvl2 + j * 8 value:&lw];
-                        if (lw)
-                            [self emit:[NSString stringWithFormat:
-                                @"ROUTE-B %@ REGCHASE L2[%@]+%02zx=%@",
-                                tag, KRWHex64(lvl2), j * 8,
-                                KRWHex64(lw)]];
-                    }
-                }
+                    @"ROUTE-B %@ REGWALK done hops=%lu start=%@", tag,
+                    (unsigned long)hops, KRWHex64(wstart)]];
             }
             // beta160: the container's heapObj band -- sweep the 0x4000
             // pages around the container +/-0x20000 (up to 8 pages).
