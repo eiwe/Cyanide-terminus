@@ -2181,19 +2181,12 @@ typedef struct {
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ hop-slot[%llu]=%@", tag,
                     (unsigned long long)hslot, KRWHex64(t)]];
-                // beta93: raw content dump. The targets are INTERIOR
-                // pointers (obj+4), so routeBCheckANEObject's +0/+0x18
-                // reads straddle adjacent qwords and the isa chain never
-                // resolved (beta92: 68 hops, zero name lines).
-                for (int i = 0; i < 8; i += 1) {
-                    uint64_t hw = 0;
-                    [self routeBReadQword:t + (uint64_t)i * 8 value:&hw];
-                    if (hw)
-                        [self emit:[NSString stringWithFormat:
-                            @"ROUTE-B %@ hop[%lu] +%02zx=%@", tag,
-                            (unsigned long)hopDumped, (size_t)i * 8,
-                            KRWHex64(hw)]];
-                }
+                // beta111: the beta93 raw content dump is REMOVED --
+                // proven exhausted (ARM64 prologues, code pointers) and
+                // the hop-target reads are the freeze zone (chain-011604:
+                // path+worker froze at hop[30]+0x20, kext blraa fault
+                // 0x...0c8c at +23.5 s). The pointer line + the ANE
+                // check stay.
                 uint64_t hit = [self routeBCheckANEObject:t tag:tag];
                 if (hit && !uc) uc = hit;
             }
@@ -2218,15 +2211,7 @@ typedef struct {
                     @"ROUTE-B %@ hop-val[%lu] rec=%@ val=%@", tag,
                     (unsigned long)hopDumped, KRWHex64(t),
                     KRWHex64(val)]];
-                for (int i = 0; i < 8; i += 1) {
-                    uint64_t hw = 0;
-                    [self routeBReadQword:val + (uint64_t)i * 8 value:&hw];
-                    if (hw)
-                        [self emit:[NSString stringWithFormat:
-                            @"ROUTE-B %@ hop[%lu] +%02zx=%@", tag,
-                            (unsigned long)hopDumped, (size_t)i * 8,
-                            KRWHex64(hw)]];
-                }
+                // beta111: content dump removed (same as above).
                 uint64_t hit = [self routeBCheckANEObject:val tag:tag];
                 if (hit && !uc) uc = hit;
             }
@@ -2494,7 +2479,11 @@ typedef struct {
     // Lightweight: per proc, scan task+0..0x180; for each plausible
     // child read +0/+0x18 and vtreg-check only (~150 reads/proc, ~120 ms
     // total). On a hit, dump + run the heavy dive on that task.
-    if (!uc) {
+    // beta111: skip when the container committed -- XTASK has run every
+    // pass since beta99 (268-464 procs, ~20k reads, ~150 ms) with ZERO
+    // hits, and it sits between the window chase and the container
+    // section (the bomb zone). Same guard disease as struct dump/DFS.
+    if (!uc && !chaseSlots) {
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ XTASK: vtable-region scan all procs", tag]];
         entry = [self routeBReadStrip:head + kRouteBProcListOff];
