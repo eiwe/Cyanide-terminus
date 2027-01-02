@@ -2560,6 +2560,8 @@ typedef struct {
                         @"ROUTE-B %@ cnode +0x%03zx=%@", tag, off,
                         KRWHex64(w)]];
             }
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ cnode dump done", tag]];
             for (size_t off = 0x668; off <= 0x6a8; off += 0x10) {
                 uint64_t n0 = 0, n1 = 0;
                 [self routeBReadQword:cobj + off value:&n0];
@@ -2625,6 +2627,8 @@ typedef struct {
                 @"ROUTE-B %@ val-chase done dumped=%lu", tag,
                 (unsigned long)valDumped]];
         }
+        [self routeBCrumb:[NSString stringWithFormat:
+            @"ROUTE-B %@ cnode-all done", tag]];
     } else {
         uint64_t hints = [self routeBReadStrip:uc + 0x80];
         uint64_t container = hints ? [self routeBReadStrip:hints + 0x80] : 0;
