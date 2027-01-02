@@ -1269,8 +1269,24 @@ static void routeBDbgOpenFd(void) {
     NSString *docs = NSSearchPathForDirectoriesInDomains(
         NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     NSString *p = [docs stringByAppendingPathComponent:@"routeB-dbg.log"];
+    // beta125: O_APPEND + session marker. beta124 proved the writes land
+    // (dsize=1174+, dino stable, nlink=1) yet the PULLED file was 0 bytes:
+    // the next session's O_TRUNC open wiped the evidence before the pull.
     routeBDbgFd = open(p.fileSystemRepresentation,
-                       O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                       O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (routeBDbgFd >= 0) {
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        char mbuf[64];
+        int mn = snprintf(mbuf, sizeof(mbuf),
+            "=== session %llu:%02llu:%02llu.%03ld ===\n",
+            (unsigned long long)((tv.tv_sec + 2209161600ULL) % 86400) / 3600,
+            (unsigned long long)((tv.tv_sec + 2209161600ULL) % 3600) / 60,
+            (unsigned long long)(tv.tv_sec + 2209161600ULL) % 60,
+            (long)(tv.tv_usec / 1000));
+        if (mn > 0) { ssize_t o = 0;
+            while (o < mn) o += write(routeBDbgFd, mbuf + o, (size_t)mn - (size_t)o); }
+    }
 }
 
 static void routeBDbgStart(void) {
@@ -1333,7 +1349,7 @@ static void routeBDbgWriteR(void) {
             NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         NSString *p = [docs stringByAppendingPathComponent:@"routeB-dbg.log"];
         routeBDbgFd = open(p.fileSystemRepresentation,
-                           O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                           O_WRONLY | O_CREAT | O_APPEND, 0644);
     }
     if (routeBDbgFd < 0) return;
     char buf[64];
