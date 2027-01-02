@@ -2974,7 +2974,13 @@ typedef struct {
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ cnode dump done", tag]];
-            for (size_t off = 0x668; off <= 0x6a8; off += 0x10) {
+            // beta142: stride 0x10 -> 0x20. The record array at
+            // container+0x600 is 0x20-stride {PAC(slots), counter,
+            // PAC(val), heapPtr} (chain-0635: +0x618/0x638/... raw heap
+            // ptrs, +0x610/0x630/... PAC'd values). The old 0x668..0x6a8
+            // 0x10-stride loop hit counters on 5 of 5 entries (n0=0
+            // every boot since beta130 -- it never saw a node).
+            for (size_t off = 0x660; off <= 0x6e0; off += 0x20) {
                 uint64_t n0 = 0, n1 = 0;
                 [self routeBReadQword:cobj + off value:&n0];
                 [self routeBReadQword:cobj + off + 8 value:&n1];
