@@ -1244,6 +1244,10 @@ static const char *RouteBANEVtableName(uint64_t storedVptr, uint64_t slide) {
 // the rec-chase loop and the ZSWEEP block live in different scopes).
 static uint64_t gRouteBHeapObjs[8];
 static NSUInteger gRouteBHeapN = 0;
+// beta142: rec[0]+0x18 collectors (the 0xfe1f4e0X-1X raw heap objects --
+// the only never-chased heap field in the record array).
+static uint64_t gRouteBRec18[16];
+static NSUInteger gRouteBRec18N = 0;
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
 static const NSUInteger kRouteBMaxRepairs    = 64;
@@ -3009,6 +3013,9 @@ typedef struct {
                     [self routeBReadQword:node + j value:&raw];
                     uint64_t cand = RouteBStripPAC(raw);
                     if (!RouteBPointerPlausible(cand)) continue;
+                    // beta142: collect the raw f=0x18 heap objects.
+                    if (j == 0x18 && gRouteBRec18N < 16)
+                        gRouteBRec18[gRouteBRec18N++] = cand;
                     uint64_t vptr = 0;
                     [self routeBReadQword:cand value:&vptr];
                     uint64_t vs = RouteBStripPAC(vptr);
@@ -3117,6 +3124,14 @@ typedef struct {
             zweep("container", chaseContainerObj, 0x1000);
             for (NSUInteger hi = 0; hi < gRouteBHeapN; hi += 1)
                 zweep("heapobj", gRouteBHeapObjs[hi], 0x200);
+            // beta142: RECSWEEP the rec[0]+0x18 raw heap objects.
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ RECSWEEP start n=%lu", tag,
+                (unsigned long)gRouteBRec18N]];
+            for (NSUInteger ri = 0; ri < gRouteBRec18N; ri += 1)
+                zweep("rec18", gRouteBRec18[ri], 0x200);
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ RECSWEEP done", tag]];
             // beta101: THE VALUE BAND. The container's record array
             // (+0x600.., 0x20-stride {PAC(slots), counter, PAC(val),
             // heapPtr}) holds values that are INTERIOR pointers into the
