@@ -1248,6 +1248,11 @@ static NSUInteger gRouteBHeapN = 0;
 // the only never-chased heap field in the record array).
 static uint64_t gRouteBRec18[16];
 static NSUInteger gRouteBRec18N = 0;
+// beta143: the cnode record's RAW heap-B fields (+0x18/+0x38 = the
+// 0xfe30b2... band -- the band win+0x1528 also points into; the resource
+// band per the kext trace's programLoadFromMachoFile heap).
+static uint64_t gRouteBHeapB[16];
+static NSUInteger gRouteBHeapBN = 0;
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
 static const NSUInteger kRouteBMaxRepairs    = 64;
@@ -3002,6 +3007,15 @@ typedef struct {
                         [self emit:[NSString stringWithFormat:
                             @"ROUTE-B %@ cnode[%@] +%02zx=%@", tag,
                             KRWHex64(node), j * 8, KRWHex64(hw)]];
+                    // beta143: collect the raw heap fields. +0x00 = heapA
+                    // (the record's own zone), +0x18/+0x38 = heapB (the
+                    // 0xfe30b2... band -- the resource band).
+                    if (RouteBPointerPlausible(hw) &&
+                        ((hw >> 32) & 0xffff) >= 0xfd00 &&
+                        ((hw >> 32) & 0xffff) <= 0xfeff) {
+                        if (gRouteBHeapBN < 16)
+                            gRouteBHeapB[gRouteBHeapBN++] = hw;
+                    }
                 }
                 uint64_t hit = [self routeBCheckANEObject:node tag:tag];
                 if (hit && !uc) uc = hit;
@@ -3136,8 +3150,13 @@ typedef struct {
                 (unsigned long)gRouteBRec18N]];
             for (NSUInteger ri = 0; ri < gRouteBRec18N; ri += 1)
                 zweep("rec18", gRouteBRec18[ri], 0x200);
+            // beta143: the heapB band (0xfe30b2... -- the resource band
+            // per the kext trace). Sweep each +/-0x400.
+            for (NSUInteger bi = 0; bi < gRouteBHeapBN; bi += 1)
+                zweep("heapb", gRouteBHeapB[bi], 0x400);
             [self routeBCrumb:[NSString stringWithFormat:
-                @"ROUTE-B %@ RECSWEEP done", tag]];
+                @"ROUTE-B %@ RECSWEEP done nb=%lu", tag,
+                (unsigned long)gRouteBHeapBN]];
             // beta101: THE VALUE BAND. The container's record array
             // (+0x600.., 0x20-stride {PAC(slots), counter, PAC(val),
             // heapPtr}) holds values that are INTERIOR pointers into the
