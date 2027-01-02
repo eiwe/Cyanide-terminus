@@ -3700,35 +3700,32 @@ typedef struct {
             // ~8 reads x 24 objects, no children, no window scans.
             for (NSUInteger di = 0; di < gRouteBRecVal7N; di += 1) {
                 uint64_t robj = gRouteBRecVal7[di];
-                uint64_t rw0 = 0, rw18 = 0;
-                [self routeBReadQword:robj value:&rw0];
-                [self routeBReadQword:robj + 0x18 value:&rw18];
-                uint64_t rv0 = RouteBStripPAC(rw0);
-                uint64_t rv18 = RouteBStripPAC(rw18);
-                const char *rvt = RouteBANEVtableName(rw0, self.slide);
-                if (!rvt) rvt = RouteBANEVtableName(rw18, self.slide);
-                BOOL rzone = (rv0 >= self.slide + 0x801f000 &&
-                    rv0 <= self.slide + 0x8026000) ||
-                    (rv18 >= self.slide + 0x801f000 &&
-                    rv18 <= self.slide + 0x8026000);
-                uint64_t risa = RouteBStripPAC(rw0);
-                char rname[17] = {0};
-                if (RouteBPointerPlausible(risa)) {
-                    uint64_t rnp = [self routeBReadStrip:risa + 0x8];
-                    if (RouteBPointerPlausible(rnp)) {
-                        uint64_t rn0 = 0, rn1 = 0;
-                        [self routeBReadQword:rnp value:&rn0];
-                        [self routeBReadQword:rnp + 8 value:&rn1];
-                        memcpy(rname, &rn0, 8);
-                        memcpy(rname + 8, &rn1, 8);
-                    }
+                // beta168: full 7-word dump with per-word ASCII flag.
+                // census[0] held "e.driver" and census[23] "NVMe" at
+                // +0x18 -- the 0xfe0037 band is IOKit driver/registry
+                // bookkeeping. The full strings name the registry
+                // entries; the ANE one is the route to the resource.
+                for (size_t j = 0; j < 7; j += 1) {
+                    uint64_t rw = 0;
+                    [self routeBReadQword:robj + j * 8 value:&rw];
+                    char ascii[9] = {0};
+                    int printable = 0;
+                    memcpy(ascii, &rw, 8);
+                    for (int b = 0; b < 8; b += 1)
+                        if (ascii[b] < 0x20 || ascii[b] > 0x7e) {
+                            printable = 0; break;
+                        }
+                    printable = 1;
+                    if (printable && rw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ RECDF str[%lu]+%02zx=%@ '%s'",
+                            tag, (unsigned long)di, j * 8,
+                            KRWHex64(rw), ascii]];
+                    else if (rw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ RECDF w[%lu]+%02zx=%@", tag,
+                            (unsigned long)di, j * 8, KRWHex64(rw)]];
                 }
-                [self emit:[NSString stringWithFormat:
-                    @"ROUTE-B %@ RECDF census[%lu] obj=%@ w0=%@ w18=%@ "
-                    "vt=%s zone=%d name='%s'", tag,
-                    (unsigned long)di, KRWHex64(robj), KRWHex64(rw0),
-                    KRWHex64(rw18), rvt ? rvt : "-",
-                    rzone ? 1 : 0, rname]];
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECDF DFS done", tag]];
