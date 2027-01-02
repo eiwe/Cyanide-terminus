@@ -2020,8 +2020,8 @@ typedef struct {
                 [top appendFormat:@"%@ %@x%lu", i ? @" " : @"", keys[i],
                     (unsigned long)hist[keys[i]].unsignedLongValue];
             }
-            [self emit:[NSString stringWithFormat:@"
-                ROUTE-B %@ chase regions (2MB): %@", tag, top]];
+            [self emit:[NSString stringWithFormat:
+            @"                ROUTE-B %@ chase regions (2MB): %@", tag, top]];
         }
         // beta90: dump the object shared via +0x08 by the target family
         // (beta89: every 0xfe1d3df1xxx target had +08 = one constant
@@ -2037,14 +2037,14 @@ typedef struct {
                 if (RouteBPointerPlausible(probe)) { sharedObj = probe; break; }
             }
             if (sharedObj) {
-                [self emit:[NSString stringWithFormat:@"
-                    ROUTE-B %@ shared-obj=%@", tag, KRWHex64(sharedObj)]];
+                [self emit:[NSString stringWithFormat:
+            @"                    ROUTE-B %@ shared-obj=%@", tag, KRWHex64(sharedObj)]];
                 for (NSUInteger off = 0; off <= 0x80; off += 8) {
                     uint64_t sw = 0;
                     [self routeBReadQword:sharedObj + off value:&sw];
                     if (sw)
-                        [self emit:[NSString stringWithFormat:@"
-                            ROUTE-B %@ shared +0x%02zx=%@", tag, off,
+                        [self emit:[NSString stringWithFormat:
+            @"                            ROUTE-B %@ shared +0x%02zx=%@", tag, off,
                             KRWHex64(sw)]];
                 }
             }
@@ -2054,8 +2054,8 @@ typedef struct {
                 uint64_t sw = 0;
                 [self routeBReadQword:chaseSlots + (uint64_t)off
                                value:&sw];
-                [self emit:[NSString stringWithFormat:@"
-                    ROUTE-B %@ slots%+ld=%@", tag, (long)off,
+                [self emit:[NSString stringWithFormat:
+            @"                    ROUTE-B %@ slots%+ld=%@", tag, (long)off,
                     KRWHex64(sw)]];
             }
         }
