@@ -1271,6 +1271,13 @@ static void RouteBCollectWinBand(uint64_t v) {
         if (gRouteBWinBand[i] == v) return;
     if (gRouteBWinBandN < 64) gRouteBWinBand[gRouteBWinBandN++] = v;
 }
+// beta146: BAND SWEEP. The window-chase array (win+0x1000..0x1528) and
+// the record array (cobj+0x600..0x800) hold ~16+ raw heap objects in the
+// 0xfe2f06/0xfe2513/0xfe34d2 band family (chain-0715). Sweep each 0x4000
+// page around up to 8 distinct objects: 8 x 2048 = 16k reads (~90 ms).
+typedef struct { uint64_t base; } RouteBBandEnt;
+static uint64_t gRouteBBandSwept[8];
+static NSUInteger gRouteBBandNSwept = 0;
 static const size_t   kRouteBResScanEnd      = 0x80;    /* resource field scan window */
 static const NSUInteger kRouteBMaxNodes      = 2500;
 static const NSUInteger kRouteBMaxRepairs    = 64;
@@ -3198,6 +3205,26 @@ typedef struct {
                 zweep("winband", gRouteBWinBand[wi], 0x100);
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ WINSWEEP done", tag]];
+            // beta146: BAND SWEEP -- 0x4000 pages around the distinct
+            // window/record-array heap objects (the program-load heap).
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ BANDSWEEP start n=%lu", tag,
+                (unsigned long)gRouteBWinBandN]];
+            NSUInteger bandSwept = 0;
+            for (NSUInteger bi = 0;
+                 bi < gRouteBWinBandN && bandSwept < 8; bi += 1) {
+                uint64_t b = gRouteBWinBand[bi] & ~0x3fffULL;
+                BOOL dup = NO;
+                for (NSUInteger si = 0; si < gRouteBBandNSwept; si += 1)
+                    if (gRouteBBandSwept[si] == b) dup = YES;
+                if (dup) continue;
+                gRouteBBandSwept[gRouteBBandNSwept++] = b;
+                bandSwept += 1;
+                zweep("band", b + 0x2000, 0x2000);
+            }
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ BANDSWEEP done n=%lu", tag,
+                (unsigned long)bandSwept]];
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ RECSWEEP done nb=%lu", tag,
                 (unsigned long)gRouteBHeapBN]];
