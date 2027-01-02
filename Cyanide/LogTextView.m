@@ -164,6 +164,19 @@ static volatile int log_flush_worker_started = 0;
 static volatile int log_flush_pending_chain  = 0;
 static volatile int log_flush_pending_live   = 0;
 
+// beta107 (rev 2): the writer's per-line fprintf+fflush is ALSO on the pass
+// thread, and write() can wedge too (balance_dirty_pages / FS stall once the
+// bomb hits device I/O) -- chain-234015: the pass died at the XTASK crumb
+// with the fsync already off-thread. So the writer enqueues stamped lines
+// into this ring and touches NO file at all; the worker does every fprintf,
+// fflush, rotation and F_FULLFSYNC. 8192 x 2560 = 20 MB of BSS.
+#define LOG_Q_CAP 8192
+static char     log_q[LOG_Q_CAP][LOG_LINE_SIZE];
+static NSUInteger log_q_count = 0;
+static uint64_t   log_q_drop  = 0;
+
+static void live_log_append(const char *stamped_line, bool sessionActive);
+
 static void *log_flush_worker_main(void *arg);
 
 static void log_flush_worker_start_locked(void) {
@@ -171,6 +184,32 @@ static void log_flush_worker_start_locked(void) {
     if (log_flush_worker_started) return;
     if (pthread_create(&log_flush_worker, NULL, log_flush_worker_main, NULL) == 0)
         log_flush_worker_started = 1;
+}
+
+// Caller holds log_mutex. Writes queued lines to chain + live, batched.
+static void log_drain_queue_locked(void) {
+    NSUInteger n = log_q_count;
+    log_q_count = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        const char *l = log_q[i];
+        if (!l[0]) continue;
+        if (log_file) {
+            fprintf(log_file, "%s\n", l);
+            // After the run: stop the tail at its limit. The path is kept,
+            // so View Log and Share Log still find this session's file.
+            if (log_tail_limit_bytes > 0 && ftello(log_file) > log_tail_limit_bytes) {
+                fprintf(log_file, "# --- session tail limit reached; later output continues in live.log ---\n");
+                fflush(log_file);
+                fcntl(fileno(log_file), F_FULLFSYNC, 0);
+                fclose(log_file);
+                log_file = NULL;
+            }
+        }
+        // Always mirror to the persistent live log so lines produced outside
+        // a chain session survive close and panic, not just the ring buffer.
+        live_log_append(l, log_file != NULL);
+    }
+    if (n) fflush(log_file ? log_file : live_log_file);
 }
 
 static void *log_flush_worker_main(void *arg) {
@@ -181,6 +220,7 @@ static void *log_flush_worker_main(void *arg) {
         uint64_t lastChain, lastLive, interval;
         int pendChain, pendLive;
         pthread_mutex_lock(&log_mutex);
+        log_drain_queue_locked();          // all file I/O, off the pass thread
         chain = log_file;
         live  = live_log_file;
         lastChain = log_last_fsync_ns;
@@ -282,45 +322,30 @@ static void log_write_raw_internal(const char *msg, int skipTimestamp) {
             log_count++;
             log_dirty = 1;
 
-            if (log_file) {
-                fprintf(log_file, "%s\n", stamped_line);
-                fflush(log_file);
-                // fflush only hands the bytes to the OS; on a kernel panic the
-                // filesystem buffers never reach flash, so the run that most
-                // needs a log leaves a 0-byte file (see chain-20260829-142508.log
-                // and chain-20260830-133739.log, both from panicking runs).
-                // F_FULLFSYNC forces them out. Rate-limited so the exploit's timing
-                // is not perturbed by a flash write per line -- worst case we
-                // lose the last LOG_FSYNC_INTERVAL_NS of output.
+            // beta107: the pass thread touches NO file. Enqueue the stamped
+            // line; the async worker does fprintf/fflush/rotation/fsync for
+            // chain + live. A wedged write()/fsync() (the SMEAR bomb stalling
+            // device I/O) hangs the worker, never the pass -- chains
+            // 222600..234015 all died at the pass's current log line.
+            if (stamped_line[0]) {
+                if (log_q_count < LOG_Q_CAP) {
+                    strlcpy(log_q[log_q_count], stamped_line, LOG_LINE_SIZE);
+                    log_q_count++;
+                } else if (log_q_drop < 0xffffffffULL) {
+                    log_q_drop++;
+                }
                 uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
                 int force = log_force_fsync;
                 if (force || nowNS - log_last_fsync_ns >= log_fsync_interval_ns) {
-                    // fsync() is NOT enough on Apple platforms -- it only pushes
-                    // to the drive, which is why chain logs were still 0 bytes
-                    // after panics. F_FULLFSYNC is the one that reaches media.
-                    // beta107: raised as a flag; the async worker does the
-                    // F_FULLFSYNC so a wedged sync never stalls the pass.
+                    // fsync() is NOT enough on Apple platforms -- F_FULLFSYNC
+                    // is the one that reaches media (0-byte chain logs after
+                    // panics). Raised as a flag; the worker does the sync.
                     log_flush_pending_chain = 1;
                     log_force_fsync = 0;
-                    log_flush_worker_start_locked();
                 }
+                log_flush_worker_start_locked();
                 (void)force;
-                // After the run: stop the tail at its limit. The path is kept,
-                // so View Log and Share Log still find this session's file.
-                if (log_tail_limit_bytes > 0 && ftello(log_file) > log_tail_limit_bytes) {
-                    fprintf(log_file, "# --- session tail limit reached; later output continues in live.log ---\n");
-                    fflush(log_file);
-                    fcntl(fileno(log_file), F_FULLFSYNC, 0);
-                    fclose(log_file);
-                    log_file = NULL;
-                }
             }
-
-            // Always mirror to the persistent live log so lines produced outside
-            // a chain session (KRW park/reattach during scrolling) survive close
-            // and panic, not just the in-memory ring buffer.
-            if (stamped_line[0])
-                live_log_append(stamped_line, log_file != NULL);
 
             line_pos  = 0;
         } else {
@@ -621,7 +646,9 @@ unsigned log_session_begin_if_none(void) {
 void log_session_end(void) {
     pthread_mutex_lock(&log_mutex);
     if (log_file) {
+        log_drain_queue_locked();
         fflush(log_file);
+        fcntl(fileno(log_file), F_FULLFSYNC, 0);   // final durability
         fclose(log_file);
         log_file = NULL;
         log_file_path_c[0] = '\0';
@@ -637,6 +664,7 @@ void log_session_end(void) {
 // tail; the next log_session_begin() rotates it.
 void log_session_flush(void) {
     pthread_mutex_lock(&log_mutex);
+    log_drain_queue_locked();
     if (log_file) {
         fflush(log_file);
         fcntl(fileno(log_file), F_FULLFSYNC, 0);
@@ -651,6 +679,7 @@ void log_session_flush(void) {
 // The next log_session_begin() puts the run cadence back.
 static void log_session_run_finished_locked(void) {
     if (log_file) {
+        log_drain_queue_locked();
         fflush(log_file);
         fcntl(fileno(log_file), F_FULLFSYNC, 0);
         log_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
