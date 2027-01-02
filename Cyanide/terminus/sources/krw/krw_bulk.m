@@ -1196,6 +1196,19 @@ static BOOL RouteBIsKernelVA(uint64_t value) {
 // copy_validate_kernel_addr. Every pointer the carrier follows must also
 // sit in the platform kernel/heap band: bits 32-47 in [0xfd00, 0xfeff]
 // (image 0xfe00..0xfe49, heap observed up to 0xfe3a).
+// beta97: the ANE kext's vtable region. Kernelcache RE: the ctor @0x8d7dfcc
+// stores signed vtables 0x8024160/0x80247e0; the runtime dump (beta96)
+// confirms slide+0x8024000..0x8024900 holds PAC-signed vtable entries and
+// the gMetaClass refs (0xb7cc5e8 = ANEClientHintsUserClient, 0xb7cc5c0 =
+// ANEClientHints). Any object whose first word points INTO this region is
+// an ANE kext object -- the task scan's old heads (0x8024208/0x8023c18)
+// were the wrong tables, which is why the 2-hop dive missed.
+static BOOL RouteBANEVtableRegion(uint64_t v, uint64_t slide) {
+    uint64_t s = RouteBStripPAC(v);
+    return s >= slide + 0xfffffe0008024000ULL &&
+           s <  slide + 0xfffffe0008024900ULL;
+}
+
 static BOOL RouteBPointerPlausible(uint64_t value) {
     if (!RouteBIsKernelVA(value)) return NO;
     uint64_t band = (value >> 32) & 0xffffULL;
@@ -1400,7 +1413,9 @@ typedef struct {
         if (RouteBVtableHit(v0, kRouteBVtableHintsUC, self.slide) ||
             RouteBVtableHit(v0, kRouteBVtableHints, self.slide) ||
             RouteBVtableHit(v18, kRouteBVtableHintsUC, self.slide) ||
-            RouteBVtableHit(v18, kRouteBVtableHints, self.slide)) {
+            RouteBVtableHit(v18, kRouteBVtableHints, self.slide) ||
+            RouteBANEVtableRegion(v0, self.slide) ||
+            RouteBANEVtableRegion(v18, self.slide)) {
             [self emit:[NSString stringWithFormat:
                 @"ROUTE-B %@ task-scan HIT task=%@ off=0x%02zx uc=%@",
                 tag, KRWHex64(task), off, KRWHex64(ptr)]];
@@ -1475,6 +1490,14 @@ typedef struct {
         RouteBVtableHit(w18, kRouteBVtableHints, self.slide)) {
         [self emit:[NSString stringWithFormat:
             @"ROUTE-B %@ obj HIT obj=%@ v0=%@ v18=%@", tag,
+            KRWHex64(obj), KRWHex64(w0), KRWHex64(w18)]];
+        return obj;
+    }
+    // beta97: vtable-region gate.
+    if (RouteBANEVtableRegion(w0, self.slide) ||
+        RouteBANEVtableRegion(w18, self.slide)) {
+        [self emit:[NSString stringWithFormat:
+            @"ROUTE-B %@ obj VT-REG HIT obj=%@ v0=%@ v18=%@", tag,
             KRWHex64(obj), KRWHex64(w0), KRWHex64(w18)]];
         return obj;
     }
