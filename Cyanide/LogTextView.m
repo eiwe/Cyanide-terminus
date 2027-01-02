@@ -151,6 +151,65 @@ static void live_log_open_if_needed(void) {
     }
 }
 
+// beta107: ASYNC F_FULLFSYNC WORKER. The chain path used to F_FULLFSYNC
+// inline, under log_mutex, on the WRITING thread -- and every Route-B death
+// (chains 222600/222831/223521/230542/231237/232639) is a pass that stops
+// dead at its current line with non-blocking DONTWAIT carrier reads that
+// cannot stall: the only thing left to block is the fsync itself, when the
+// SMEAR bomb's write wedges device I/O. The writer now does fprintf+fflush
+// (page cache only) and raises a flag; this worker owns every F_FULLFSYNC
+// (chain + live). A wedged sync hangs the worker, never the pass.
+static pthread_t  log_flush_worker;
+static volatile int log_flush_worker_started = 0;
+static volatile int log_flush_pending_chain  = 0;
+static volatile int log_flush_pending_live   = 0;
+
+static void *log_flush_worker_main(void *arg);
+
+static void log_flush_worker_start_locked(void) {
+    // Caller holds log_mutex.
+    if (log_flush_worker_started) return;
+    if (pthread_create(&log_flush_worker, NULL, log_flush_worker_main, NULL) == 0)
+        log_flush_worker_started = 1;
+}
+
+static void *log_flush_worker_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        FILE *chain = NULL, *live = NULL;
+        uint64_t lastChain, lastLive, interval;
+        int pendChain, pendLive;
+        pthread_mutex_lock(&log_mutex);
+        chain = log_file;
+        live  = live_log_file;
+        lastChain = log_last_fsync_ns;
+        lastLive  = live_last_fsync_ns;
+        interval  = log_fsync_interval_ns;
+        pendChain = log_flush_pending_chain;
+        pendLive  = log_flush_pending_live;
+        pthread_mutex_unlock(&log_mutex);
+        if (chain && (pendChain || nowNS - lastChain >= interval)) {
+            // fd may close under us (tail limit / session end) -> EBADF, fine.
+            fcntl(fileno(chain), F_FULLFSYNC, 0);
+            pthread_mutex_lock(&log_mutex);
+            log_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+            log_flush_pending_chain = 0;
+            pthread_mutex_unlock(&log_mutex);
+        }
+        if (live && !chain &&
+            (pendLive || nowNS - lastLive >= LIVE_LOG_FSYNC_INTERVAL_NS)) {
+            fcntl(fileno(live), F_FULLFSYNC, 0);
+            pthread_mutex_lock(&log_mutex);
+            live_last_fsync_ns = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+            log_flush_pending_live = 0;
+            pthread_mutex_unlock(&log_mutex);
+        }
+        usleep(10000);
+    }
+    return NULL;
+}
+
 // Append one already-stamped line to the live log. Caller must hold log_mutex.
 // sessionActive == (log_file != NULL): when true we skip F_FULLFSYNC here
 // because the chain file is already fsyncing this window.
@@ -162,8 +221,8 @@ static void live_log_append(const char *stamped_line, bool sessionActive) {
     if (!sessionActive) {
         uint64_t nowNS = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         if (nowNS - live_last_fsync_ns >= LIVE_LOG_FSYNC_INTERVAL_NS) {
-            fcntl(fileno(live_log_file), F_FULLFSYNC, 0);   // panic-durable
-            live_last_fsync_ns = nowNS;
+            log_flush_pending_live = 1;          // beta107: worker syncs it
+            log_flush_worker_start_locked();
         }
     }
     if (ftello(live_log_file) > LIVE_LOG_MAX_BYTES) {
@@ -239,9 +298,11 @@ static void log_write_raw_internal(const char *msg, int skipTimestamp) {
                     // fsync() is NOT enough on Apple platforms -- it only pushes
                     // to the drive, which is why chain logs were still 0 bytes
                     // after panics. F_FULLFSYNC is the one that reaches media.
-                    fcntl(fileno(log_file), F_FULLFSYNC, 0);
-                    log_last_fsync_ns = nowNS;
+                    // beta107: raised as a flag; the async worker does the
+                    // F_FULLFSYNC so a wedged sync never stalls the pass.
+                    log_flush_pending_chain = 1;
                     log_force_fsync = 0;
+                    log_flush_worker_start_locked();
                 }
                 (void)force;
                 // After the run: stop the tail at its limit. The path is kept,
