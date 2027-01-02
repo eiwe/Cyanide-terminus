@@ -1997,9 +1997,8 @@ typedef struct {
                 uint64_t w = 0;
                 if (![self routeBReadQword:a value:&w]) continue;
                 if (!w) continue;
-                [self emit:[NSString stringWithFormat:
-                    @"ROUTE-B %@ vtreg +%03zx=%@", tag,
-                    (size_t)(a - vtLo), KRWHex64(w)]];
+                // beta117: raw vtreg emit removed (region decoded in
+                // beta96; harvest=271 every boot).
                 uint64_t s = RouteBStripPAC(w);
                 if (s >= self.slide + 0xfffffe0008468000ULL &&
                     s < self.slide + 0xfffffe000b39c000ULL) {
@@ -2244,8 +2243,9 @@ typedef struct {
                             (unsigned long)hopDumped, (size_t)i * 8,
                             KRWHex64(hw)]];
                 }
-                uint64_t hit = [self routeBCheckANEObject:t tag:tag];
-                if (hit && !uc) uc = hit;
+                // beta117: hop checkANEObject REMOVED (beta92: 68 hops,
+                // zero names -- proven exhausted; the isa walks are
+                // reads+malloc in the bomb zone).
             }
             // 2. record-family value pointers: any target whose +0 strips
             //    to chaseSlots is a record; its +0x10 is the value.
@@ -2283,8 +2283,7 @@ typedef struct {
                             (unsigned long)hopDumped, (size_t)i * 8,
                             KRWHex64(hw)]];
                 }
-                uint64_t hit = [self routeBCheckANEObject:val tag:tag];
-                if (hit && !uc) uc = hit;
+                // beta117: checkANEObject removed (same as above).
             }
             [self routeBCrumb:[NSString stringWithFormat:
                 @"ROUTE-B %@ hops done dumped=%lu uc=%@", tag,
@@ -2294,7 +2293,13 @@ typedef struct {
         // (beta89: every 0xfe1d3df1xxx target had +08 = one constant
         // object) and the slots table neighbourhood -- the table's
         // structural anchors. Derived dynamically, not hardcoded.
-        {
+        // beta117: GATED OFF -- fully decoded in beta89-98 (engine global
+        // state, mcname confirmed, zero uc hits) and ~400 reads + a
+        // checkANEObject isa walk sit in the bomb zone; chain-022021
+        // froze right after hops-done, i.e. HERE. Re-enable with
+        // kRouteBSharedBlock = YES for a forensic pass.
+        static const BOOL kRouteBSharedBlock = NO;
+        if (kRouteBSharedBlock) {
             uint64_t sharedObj = 0;
             for (NSNumber *tn in targets) {
                 uint64_t t = tn.unsignedLongLongValue;
@@ -2369,6 +2374,10 @@ typedef struct {
             @"                    ROUTE-B %@ slots%+ld=%@", tag, (long)off,
                     KRWHex64(sw)]];
             }
+            // beta117: crumb -- the slots dump had no crumb before it and
+            // chain-022021 froze in this crumb-less stretch.
+            [self routeBCrumb:[NSString stringWithFormat:
+                @"ROUTE-B %@ slots dump done", tag]];
         }
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ chase done uc=%@ res=%lu container=%@", tag,
