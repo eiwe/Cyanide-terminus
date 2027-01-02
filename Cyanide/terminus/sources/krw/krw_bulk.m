@@ -2242,6 +2242,40 @@ typedef struct {
                 // beta95; zero uc yield; 78 isa walks of reads+malloc in
                 // the bomb zone).
             }
+            // beta133: fields 0 and 3 of the record (heapObj @+0x00, raw
+            // heap @+0x18) were NEVER chased -- rec-chase only did meta
+            // (+0x10) and slotObj (+0x20). heapObj is the kext's own
+            // registration object for the ANE program; the
+            // OSValueObject<ANEProgramResource*> is most plausibly
+            // reachable from it. vptr-classify + dump each.
+            for (size_t j = 0; j <= 0x18; j += 0x18) {
+                uint64_t raw = 0;
+                [self routeBReadQword:winLo + off + j value:&raw];
+                uint64_t t = RouteBStripPAC(raw);
+                if (!RouteBPointerPlausible(t)) continue;
+                uint64_t band = (t >> 32) & 0xffff;
+                if (band < 0xfd00 || band > 0xfeff) continue;
+                uint64_t vptr = 0;
+                [self routeBReadQword:t value:&vptr];
+                uint64_t vs = RouteBStripPAC(vptr);
+                const char *cls = "?";
+                if (vs >= self.slide + 0xfffffe0008468000ULL &&
+                    vs < self.slide + 0xfffffe000b39c000ULL) cls = "TEXT";
+                else if ((vs >> 32) >= 0xfd00 && (vs >> 32) <= 0xfeff)
+                    cls = "HEAP";
+                [self emit:[NSString stringWithFormat:
+                    @"ROUTE-B %@ RECFIELD rec=+0x%03zx f=%02zx obj=%@ "
+                    "vptr=%@ cls=%s", tag, off, j, KRWHex64(t),
+                    KRWHex64(vptr), cls]];
+                for (size_t k = 1; k < 7; k += 1) {
+                    uint64_t cw = 0;
+                    [self routeBReadQword:t + k * 8 value:&cw];
+                    if (cw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ RECQ rec=+0x%03zx f=%02zx +%02zx=%@",
+                            tag, off, j, k * 8, KRWHex64(cw)]]];
+                }
+            }
         }
         [self routeBCrumb:[NSString stringWithFormat:
             @"ROUTE-B %@ rec-chase done uc=%@", tag,
