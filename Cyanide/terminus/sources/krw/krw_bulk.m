@@ -1400,16 +1400,32 @@ static void routeBDbgWriteR(void) {
     if (finalFd >= 0) {
         struct timeval tv;
         gettimeofday(&tv, NULL);
+        // beta124: fstat the dbg fd -- write() returns 35/er=0 yet the
+        // device file stays 0 bytes. st_size/st_ino/nlink tell us whether
+        // the fd points at the real file, an orphaned inode (fd reuse after
+        // a close/unlink), or a page cache nobody can see.
+        long long dsize = -1;
+        unsigned long long dino = 0;
+        int dnlink = 0;
+        if (routeBDbgFd >= 0) {
+            struct stat st;
+            if (fstat(routeBDbgFd, &st) == 0) {
+                dsize = (long long)st.st_size;
+                dino = (unsigned long long)st.st_ino;
+                dnlink = (int)st.st_nlink;
+            }
+        }
         // beta120: the crumb line carries the path's read seq/last address
         // -- at the freeze crumb this names the last successful read.
-        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] seq=%llu addr=%#llx dbgfd=%d wr=%ld er=%d %s\n",
+        NSString *stamped = [NSString stringWithFormat:@"[%02llu:%02llu:%02llu.%03ld] seq=%llu addr=%#llx dbgfd=%d wr=%ld er=%d dsize=%lld dino=%llu dnl=%d %s\n",
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 86400) / 3600,
             (unsigned long long)((tv.tv_sec + 2209161600ULL) % 3600) / 60,
             (unsigned long long)(tv.tv_sec + 2209161600ULL) % 60,
             (long)(tv.tv_usec / 1000),
             (unsigned long long)routeBDbgSeq,
             (unsigned long long)routeBDbgAddr, routeBDbgFd,
-            routeBDbgWr, routeBDbgErrn, line.UTF8String];
+            routeBDbgWr, routeBDbgErrn, dsize, dino, dnlink,
+            line.UTF8String];
         const char *b = stamped.UTF8String;
         ssize_t off = 0;
         while (off < (ssize_t)strlen(b))
