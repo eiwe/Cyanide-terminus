@@ -2737,6 +2737,7 @@ typedef struct {
     uint64_t firstBaked = 0;
     NSUInteger firstBakedOff = 0;
     NSUInteger nodeBails = 0;
+    NSUInteger resDiag = 0;   // beta115: cand vtable diagnostics budget
     // beta89: the chased container's mask field is unreliable (static table,
     // mask=1) while the probe found real nodes at slots 2..31 -- walk
     // max(mask, 31).
@@ -2770,6 +2771,23 @@ typedef struct {
             nodeCount += 1;
             uint64_t handle = 0;
             [self routeBReadQword:node + 0x18 value:&handle];
+            // beta115: NODE CONTENT DUMP. The handles are ARM64 code
+            // (0xd503237f/0xd65f03c0/0xaa0803f0) -- these slots look like
+            // function-pointer-table entries, not ANE program-resource
+            // containers, and every cand vtable missed the hardcoded
+            // 0x801f328. Dump node+0x00..0x38 for the first 16 nodes so
+            // the real node layout is on media.
+            if (nodeCount <= 16) {
+                for (size_t j = 0; j < 7; j += 1) {
+                    uint64_t nw = 0;
+                    [self routeBReadQword:node + j * 8 value:&nw];
+                    if (nw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ node[%llu]+%02zx=%@", tag,
+                            (unsigned long long)nodeCount, j * 8,
+                            KRWHex64(nw)]];
+                }
+            }
             uint64_t resource = 0;
             NSUInteger resOff = 0;
             for (size_t i = 0; i < sizeof(resourceOffsets) / sizeof(resourceOffsets[0]); i += 1) {
@@ -2777,6 +2795,34 @@ typedef struct {
                 if (!RouteBPointerPlausible(cand)) continue;
                 uint64_t vptr = 0;
                 [self routeBReadQword:cand value:&vptr];
+                // beta115: CAND DIAGNOSTICS -- classify the cand's vptr
+                // and dump its head. 24-cand budget.
+                if (resDiag < 24) {
+                    resDiag += 1;
+                    uint64_t vs = RouteBStripPAC(vptr);
+                    const char *cls = "?";
+                    if (vs >= self.slide + 0xfffffe0008468000ULL &&
+                        vs < self.slide + 0xfffffe000b39c000ULL) cls = "TEXT";
+                    else if ((vs >> 32) >= 0xfd00 && (vs >> 32) <= 0xfeff)
+                        cls = "HEAP";
+                    else if (vs >= self.slide + 0xfffffe0007e00000ULL &&
+                             vs < self.slide + 0xfffffe0008468000ULL)
+                        cls = "TEXTDATA";
+                    [self emit:[NSString stringWithFormat:
+                        @"ROUTE-B %@ CAND node#%lu off=0x%02zx cand=%@ "
+                         "vptr=%@ cls=%s", tag, (unsigned long)nodeCount,
+                        resourceOffsets[i], KRWHex64(cand),
+                        KRWHex64(vptr), cls]];
+                    for (size_t j = 1; j < 4; j += 1) {
+                        uint64_t cw = 0;
+                        [self routeBReadQword:cand + j * 8 value:&cw];
+                        if (cw)
+                            [self emit:[NSString stringWithFormat:
+                                @"ROUTE-B %@ CANDQ node#%lu off=0x%02zx +%02zx=%@",
+                                tag, (unsigned long)nodeCount,
+                                resourceOffsets[i], j * 8, KRWHex64(cw)]];
+                    }
+                }
                 if (RouteBVtableHit(vptr, kRouteBVtableResource, self.slide)) {
                     resource = cand; resOff = resourceOffsets[i];
                     break;
