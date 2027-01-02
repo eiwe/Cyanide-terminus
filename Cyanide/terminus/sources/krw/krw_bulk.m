@@ -3784,13 +3784,16 @@ typedef struct {
                         (unsigned long long)(wctr & 0xffffffff), wname]];
                     BOOL wane = strstr(wname, "ANE") != NULL;
                     if (wane) {
+                        [self routeBCrumb:[NSString stringWithFormat:
+                            @"ROUTE-B %@ REGWALK ANE-REC[%@] '%s'", tag,
+                            KRWHex64(cur), wname]];
+                        uint64_t pre[4] = {0};
                         for (size_t j = 0; j < 4; j += 1) {
-                            uint64_t pw = 0;
                             [self routeBReadQword:cur - 0x20 + j * 8
-                                            value:&pw];
+                                            value:&pre[j]];
                             [self emit:[NSString stringWithFormat:
                                 @"ROUTE-B %@ REGWALK PRE[%@]%02zx=%@", tag,
-                                KRWHex64(cur), j * 8, KRWHex64(pw)]];
+                                KRWHex64(cur), j * 8, KRWHex64(pre[j])]];
                         }
                         for (size_t j = 0; j < 2; j += 1) {
                             uint64_t pw = 0;
@@ -3798,6 +3801,45 @@ typedef struct {
                             [self emit:[NSString stringWithFormat:
                                 @"ROUTE-B %@ REGWALK HEAD[%@]%02zx=%@", tag,
                                 KRWHex64(cur), j * 8, KRWHex64(pw)]];
+                        }
+                        // beta173: ANE-PRE-CHASE -- the record is part of
+                        // a larger node; the 3 heap pointers in PRE are
+                        // the graph links (0xfe1c/0xfe003e/0xfe22 bands).
+                        // Dump 7 words of each + inline-name check.
+                        for (int pi = 0; pi < 3; pi += 1) {
+                            uint64_t pt = pre[pi];
+                            if (!RouteBPointerPlausible(pt)) continue;
+                            for (size_t j = 0; j < 7; j += 1) {
+                                uint64_t pw = 0;
+                                [self routeBReadQword:pt + j * 8
+                                                value:&pw];
+                                if (pw)
+                                    [self emit:[NSString stringWithFormat:
+                                        @"ROUTE-B %@ ANEPRE[%d][%@]+%02zx=%@",
+                                        tag, pi, KRWHex64(pt), j * 8,
+                                        KRWHex64(pw)]];
+                            }
+                            char pname[41] = {0};
+                            int pprint = 1;
+                            for (size_t j = 2; j < 7; j += 1) {
+                                uint64_t aw = 0;
+                                [self routeBReadQword:pt + j * 8
+                                                value:&aw];
+                                memcpy(pname + (j - 2) * 8, &aw, 8);
+                                for (int b = 0; b < 8; b += 1) {
+                                    unsigned char c =
+                                        (unsigned char)pname[(j-2)*8+b];
+                                    if (c != 0 && (c < 0x20 || c > 0x7e)) {
+                                        pprint = 0; break;
+                                    }
+                                }
+                                if (!pprint) break;
+                            }
+                            pname[40] = 0;
+                            if (pprint && pname[0])
+                                [self emit:[NSString stringWithFormat:
+                                    @"ROUTE-B %@ ANEPRE[%d][%@] name='%s'",
+                                    tag, pi, KRWHex64(pt), pname]];
                         }
                     }
                     uint64_t wnext = 0;
