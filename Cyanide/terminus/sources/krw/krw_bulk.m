@@ -2057,6 +2057,19 @@ typedef struct {
                 [self emit:[NSString stringWithFormat:
                     @"ROUTE-B %@ hop-slot[%llu]=%@", tag,
                     (unsigned long long)hslot, KRWHex64(t)]];
+                // beta93: raw content dump. The targets are INTERIOR
+                // pointers (obj+4), so routeBCheckANEObject's +0/+0x18
+                // reads straddle adjacent qwords and the isa chain never
+                // resolved (beta92: 68 hops, zero name lines).
+                for (int i = 0; i < 8; i += 1) {
+                    uint64_t hw = 0;
+                    [self routeBReadQword:t + (uint64_t)i * 8 value:&hw];
+                    if (hw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ hop[%lu] +%02zx=%@", tag,
+                            (unsigned long)hopDumped, (size_t)i * 8,
+                            KRWHex64(hw)]];
+                }
                 uint64_t hit = [self routeBCheckANEObject:t tag:tag];
                 if (hit && !uc) uc = hit;
             }
@@ -2081,6 +2094,15 @@ typedef struct {
                     @"ROUTE-B %@ hop-val[%lu] rec=%@ val=%@", tag,
                     (unsigned long)hopDumped, KRWHex64(t),
                     KRWHex64(val)]];
+                for (int i = 0; i < 8; i += 1) {
+                    uint64_t hw = 0;
+                    [self routeBReadQword:val + (uint64_t)i * 8 value:&hw];
+                    if (hw)
+                        [self emit:[NSString stringWithFormat:
+                            @"ROUTE-B %@ hop[%lu] +%02zx=%@", tag,
+                            (unsigned long)hopDumped, (size_t)i * 8,
+                            KRWHex64(hw)]];
+                }
                 uint64_t hit = [self routeBCheckANEObject:val tag:tag];
                 if (hit && !uc) uc = hit;
             }
